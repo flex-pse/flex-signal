@@ -15,42 +15,14 @@ def _():
     # controls. Lines marked "Display only" are not flex-signal; in your own
     # script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.eval import benchmark_imputers, summarize
     from flexsignal.testing import synthetic
 
-    return benchmark_imputers, fs, mo, np, plt, summarize, synthetic
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
+    return benchmark_imputers, fs, mo, np, summarize, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -139,18 +111,22 @@ def _(benchmark_imputers, fs, quarter_hourly, summarize):
 
 
 @app.cell
-def _(COLORS, imputation_rmse, np, plt, style):
-    _colors = [COLORS["fault"], COLORS["signal"], COLORS["truth"]]
-    _fig, _ax = plt.subplots(figsize=(9, 2.6))
-    _x = np.arange(len(imputation_rmse.columns))
-    for _i, (_name, _row) in enumerate(imputation_rmse.iterrows()):
-        _ax.bar(_x + (_i - 1) * 0.26, _row, 0.26, color=_colors[_i], label=_name)
-    _ax.set_xticks(_x, [f"{g} gaps" for g in imputation_rmse.columns])
-    style(_ax, "RMSE [m³/h]").set_title(
+def _(imputation_rmse, viz):
+    # A benchmark table has no plot method of its own: pandas draws it, on a
+    # figure with the shared look. One bar per imputer, grouped by the length
+    # of the hidden gaps.
+    _fig, _ax = viz.new_figure(figsize=(9, 2.6))
+    imputation_rmse.T.plot.bar(
+        ax=_ax,
+        rot=0,
+        width=0.75,
+        color=[viz.COLORS["fault"], viz.COLORS["signal"], viz.COLORS["truth"]],
+    )
+    viz.style(_ax, "RMSE [m³/h]").set_title(
         "Hidden flow filled back: lower is better", loc="left", fontsize=10
     )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.tight_layout()
+    _ax.set_xlabel("length of the hidden gaps", color=viz.COLORS["text"])
+    _ax.legend(frameon=False, fontsize=8)
     _fig
     return
 
@@ -204,45 +180,24 @@ def _(fs, hourly):
 
 
 @app.cell
-def _(COLORS, forecasting, plt, style):
-    _rows = forecasting.forecasts
-    _last = _rows["fold"].max()
-    _colors = {
-        "ChronosForecast": COLORS["fault"],
-        "forecast_structural": COLORS["signal"],
-        "PypotsForecast": "#805ad5",
-    }
-    _fig, (_ax, _bx) = plt.subplots(
-        2, 1, figsize=(9, 4.4), sharex=True, gridspec_kw={"height_ratios": [3, 2]}
+def _(forecasting, viz):
+    # The last backtest day. The errors are a few m³/h on a 60 m³/h swing, so
+    # they get their own panel; Chronos-2's interval, too narrow to see on the
+    # flow's scale, is shaded there too, relative to what happened.
+    _fig = forecasting.plot(
+        methods=["ChronosForecast", "forecast_structural", "PypotsForecast"],
+        folds="last",
+        interval="ChronosForecast",
+        errors=True,
+        colors={
+            "ChronosForecast": viz.COLORS["fault"],
+            "forecast_structural": viz.COLORS["signal"],
+            "PypotsForecast": viz.COLORS["forecast"],
+        },
+        ylabel="flow [m³/h]",
+        title="The last backtest day: forecasts against what happened",
+        figsize=(9, 4.4),
     )
-    _truth = _rows[(_rows["fold"] == _last) & (_rows["method"] == "ChronosForecast")]
-    _ax.plot(
-        _truth["time"], _truth["actual"], color=COLORS["truth"], lw=2, label="actual"
-    )
-    for _method, _color in _colors.items():
-        _one = _rows[(_rows["fold"] == _last) & (_rows["method"] == _method)]
-        _ax.plot(_one["time"], _one["forecast"], color=_color, lw=1.3, label=_method)
-        _bx.plot(_one["time"], _one["forecast"] - _one["actual"], color=_color, lw=1.3)
-    style(_ax, "flow [m³/h]").set_title(
-        "The last backtest day: forecasts against what happened",
-        loc="left",
-        fontsize=10,
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left", ncol=2)
-    # The errors are a few m³/h on a 60 m³/h swing, so they get their own panel.
-    _bx.fill_between(
-        _truth["time"],
-        _truth["q10"] - _truth["actual"],
-        _truth["q90"] - _truth["actual"],
-        color=COLORS["fault"],
-        alpha=0.15,
-        lw=0,
-        label="Chronos-2 80% interval",
-    )
-    _bx.axhline(0, color=COLORS["truth"], lw=1)
-    style(_bx, "error [m³/h]")
-    _bx.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.tight_layout()
     _fig
     return
 

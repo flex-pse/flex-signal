@@ -21,15 +21,18 @@ Example:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import functools
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from flexsignal.core.flags import QUALITY_FLAGS, Flag
 from flexsignal.core.frame import SignalFrame
 
-__all__ = ["STREAMS", "SyntheticCase", "abcd", "digester", "plant"]
+__all__ = ["STREAMS", "CaseStep", "SyntheticCase", "abcd", "digester", "plant"]
 
 STREAMS: dict[str, dict[str, object]] = {
     "flow": {"units": "m^3/hr", "noise": 1.0},
@@ -43,6 +46,45 @@ STREAMS: dict[str, dict[str, object]] = {
 
 _SHIFT_FAULTS = frozenset({"calibration", "drift", "step"})
 """Fault kinds that shift values over a long stretch, rather than spoil samples."""
+
+
+_SCORED_FAULTS = ("spike", "stuck", "out_of_range")
+"""Fault kinds a cleaner is expected to flag, sample by sample."""
+
+
+@dataclass(frozen=True)
+class CaseStep:
+    """One ``with_*`` call on a :class:`SyntheticCase`: what it did to one stream."""
+
+    call: str
+    """The call, e.g. ``with_spikes('flow', count=6, size=40)``."""
+    stream: str
+    """The stream it changed."""
+    mask: pd.Series
+    """True at the samples it injected a fault into."""
+    values: pd.Series
+    """The values it left there (NaN for a gap)."""
+
+
+def _recorded(method: Callable[..., SyntheticCase]) -> Callable[..., SyntheticCase]:
+    """Record a ``with_*`` call in the new case's ``steps``."""
+
+    @functools.wraps(method)
+    def wrapper(self: SyntheticCase, stream: str, **options: Any) -> SyntheticCase:
+        case = method(self, stream, **options)
+        mask = pd.Series(False, index=case.observed.index)
+        for kind, now in case.faults.items():
+            mask |= now[stream] & ~self.fault_mask(kind, stream)
+        args = ", ".join([repr(stream)] + [f"{k}={v!r}" for k, v in options.items()])
+        step = CaseStep(
+            call=f"{method.__name__}({args})",
+            stream=stream,
+            mask=mask,
+            values=case.observed[stream][mask],
+        )
+        return replace(case, steps=(*self.steps, step))
+
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -63,6 +105,8 @@ class SyntheticCase:
     """Base seed. Each injection draws from its own stream derived from it."""
     faults: dict[str, pd.DataFrame] = field(default_factory=dict)
     """Fault kind → boolean frame that is True where that fault was injected."""
+    steps: tuple[CaseStep, ...] = ()
+    """Every ``with_*`` call, in order (what :meth:`plot_steps` draws)."""
 
     # -- access --------------------------------------------------------------------
 
@@ -97,6 +141,243 @@ class SyntheticCase:
         out = pd.Series(False, index=self.observed.index)
         for mask in self.faults.values():
             out |= mask[stream]
+        return out
+
+    # -- figures -----------------------------------------------------------------------
+
+    def _plot_streams(
+        self, streams: str | Sequence[str] | None, touched: list[str]
+    ) -> list[str]:
+        if streams is None:
+            return touched or list(self.observed.columns)
+        streams = [streams] if isinstance(streams, str) else list(streams)
+        for stream in streams:
+            self._check_stream(stream)
+        return streams
+
+    def _limits(self, stream: str) -> list[pd.Series]:
+        """The clean data, and observed values near it (not error codes)."""
+        clean = self.clean[stream]
+        spread = float(clean.max() - clean.min()) or 1.0
+        observed = self.observed[stream]
+        near = observed.between(clean.min() - 2 * spread, clean.max() + 2 * spread)
+        return [clean, observed[near]]
+
+    def plot_steps(
+        self,
+        streams: str | Sequence[str] | None = None,
+        *,
+        window: Any = None,
+        timezone: str | None = None,
+        title: str | None = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Draw every ``with_*`` call: one panel per stream it changed.
+
+        The fault-free data is a thick grey line and the observed data a blue
+        one; every call has its own colour and marker at the samples it changed
+        (hollow, on the fault-free value, where it removed them). A fault that
+        shifts a long stretch (drift, step) is drawn as a line. Values off the
+        scale, like error codes, are drawn at its edge. Needs matplotlib
+        (``pip install flex-signal[viz]``).
+
+        Args:
+            streams: One stream, several, or None for every stream a call
+                changed.
+            window: Draw only ``(start, end)``.
+            timezone: Show the times in this zone (default: UTC).
+            title: The figure's title.
+            figsize: The figure's size.
+            save: ``"name"`` saves into the figure directory
+                (:func:`flexsignal.viz.configure`), True under ``case_steps``;
+                None saves only with autosave on.
+
+        Returns:
+            The matplotlib figure.
+
+        Example:
+            >>> from flexsignal.testing import synthetic
+            >>> case = synthetic.plant().with_spikes("flow").with_gaps("flow")
+            >>> fig = case.plot_steps()
+        """
+        from flexsignal.viz.draw import (  # noqa: PLC0415
+            LINE_SHARE,
+            Layer,
+            draw_streams,
+            step_look,
+        )
+        from flexsignal.viz.style import COLORS  # noqa: PLC0415
+
+        touched = list(dict.fromkeys(step.stream for step in self.steps))
+        streams = self._plot_streams(streams, touched)
+        layers = []
+        for stream in streams:
+            layers.append(
+                Layer(
+                    stream,
+                    self.clean[stream],
+                    label="fault-free",
+                    color=COLORS["truth"],
+                    options={"lw": 2.2},
+                )
+            )
+            layers.append(
+                Layer(
+                    stream,
+                    self.observed[stream],
+                    label="observed",
+                    color=COLORS["signal"],
+                    options={"lw": 0.9},
+                )
+            )
+        for i, step in enumerate(self.steps):
+            if step.stream not in streams:
+                continue
+            look = step_look(i)
+            values = step.values
+            if len(values) > LINE_SHARE * len(self.observed):
+                layers.append(
+                    Layer(
+                        step.stream,
+                        values.reindex(self.observed.index),
+                        label=step.call,
+                        color=look["color"],
+                        options={"lw": 1.2},
+                    )
+                )
+                continue
+            kept, gone = values.dropna(), values[values.isna()]
+            label = step.call
+            if len(kept):
+                layers.append(
+                    Layer(step.stream, kept, label=label, kind="marker", **look)
+                )
+                label = None
+            if len(gone):
+                at = self.clean[step.stream].reindex(gone.index)
+                layers.append(
+                    Layer(
+                        step.stream, at, label=label, kind="marker", hollow=True, **look
+                    )
+                )
+        return draw_streams(
+            streams,
+            layers,
+            limits={s: self._limits(s) for s in streams},
+            units=self.units,
+            window=window,
+            timezone=timezone,
+            title_text=title or "What each with_* call did",
+            figsize=figsize,
+            save=save,
+            name="case_steps",
+        )
+
+    def plot_detection(
+        self,
+        result: Any,
+        streams: str | Sequence[str] | None = None,
+        *,
+        flag: Flag | int = QUALITY_FLAGS,
+        kinds: Sequence[str] = _SCORED_FAULTS,
+        window: Any = None,
+        timezone: str | None = None,
+        title: str | None = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Score a cleaner's flags against the faults this case injected.
+
+        On the observed data, a flagged fault is *caught* (green dot), a flagged
+        good value a *false alarm* (orange x), and an unflagged fault *missed*
+        (orange square). Each panel's title counts them.
+
+        Args:
+            result: The cleaned data: a SignalFrame, or what
+                :func:`flexsignal.run` returned.
+            streams: One stream, several, or None for every stream with faults
+                of ``kinds``.
+            flag: The flags that count as flagged (default: every cleaner's).
+            kinds: The fault kinds to score. Gaps aren't flagged by cleaners,
+                and drift and steps are corrected rather than removed.
+            window: Draw only ``(start, end)``; the counts are of what is in it.
+            timezone: Show the times in this zone.
+            title: The figure's title (default, for one stream: the counts).
+            figsize: The figure's size.
+            save: As in :meth:`plot_steps`; True saves under ``case_detection``.
+
+        Returns:
+            The matplotlib figure.
+        """
+        from flexsignal.viz.draw import Layer, cut, draw_streams  # noqa: PLC0415
+        from flexsignal.viz.style import COLORS  # noqa: PLC0415
+
+        sf = getattr(result, "signal", result)
+        faulty = {s: self._faults_of(s, kinds) for s in self.observed.columns}
+        streams = self._plot_streams(
+            streams, [s for s, m in faulty.items() if m.any() and s in sf]
+        )
+        layers, titles = [], {}
+        for stream in streams:
+            observed = self.observed[stream]
+            fault = faulty[stream]
+            flagged = sf.has_flag(Flag(int(flag)))[stream].reindex(
+                observed.index, fill_value=False
+            )
+            groups = {
+                "caught": (flagged & fault, {"marker": "o", "color": COLORS["filled"]}),
+                "false alarm": (
+                    flagged & ~fault,
+                    {"marker": "x", "color": COLORS["fault"]},
+                ),
+                "missed": (
+                    ~flagged & fault,
+                    {"marker": "s", "color": COLORS["fault"], "hollow": True},
+                ),
+            }
+            layers.append(
+                Layer(
+                    stream,
+                    observed,
+                    label="observed",
+                    color=COLORS["truth"],
+                    options={"lw": 0.9},
+                )
+            )
+            counts = []
+            for name, (where, look) in groups.items():
+                n = int(cut(where, window, timezone).sum())
+                word = "false alarms" if name == "false alarm" and n != 1 else name
+                counts.append(f"{n} {word}")
+                if n:
+                    layers.append(
+                        Layer(
+                            stream, observed[where], label=name, kind="marker", **look
+                        )
+                    )
+            titles[stream] = f"{stream}: " + ", ".join(counts)
+        if len(streams) == 1 and title is None:
+            title = titles[streams[0]]
+        return draw_streams(
+            streams,
+            layers,
+            limits={s: self._limits(s) for s in streams},
+            units=self.units,
+            window=window,
+            timezone=timezone,
+            title_text=title,
+            panel_titles=titles,
+            figsize=figsize,
+            save=save,
+            name="case_detection",
+        )
+
+    def _faults_of(self, stream: str, kinds: Sequence[str]) -> pd.Series:
+        out = pd.Series(False, index=self.observed.index)
+        for kind in kinds:
+            if kind in self.faults:
+                out |= self.faults[kind][stream]
         return out
 
     # -- injection helpers -----------------------------------------------------------
@@ -169,6 +450,7 @@ class SyntheticCase:
 
     # -- faults ------------------------------------------------------------------------
 
+    @_recorded
     def with_spikes(
         self, stream: str, *, count: int = 5, size: float = 40.0, spacing: int = 30
     ) -> SyntheticCase:
@@ -184,6 +466,7 @@ class SyntheticCase:
         values = self.observed[stream].to_numpy()[starts] + signs * size * sigma
         return self._with_fault("spike", stream, starts, values)
 
+    @_recorded
     def with_stuck(
         self, stream: str, *, count: int = 1, length: int = 36, spacing: int = 30
     ) -> SyntheticCase:
@@ -201,6 +484,7 @@ class SyntheticCase:
             case = case._with_fault("stuck", stream, positions, held)
         return case
 
+    @_recorded
     def with_gaps(
         self, stream: str, *, count: int = 3, length: int = 2, spacing: int = 30
     ) -> SyntheticCase:
@@ -215,6 +499,7 @@ class SyntheticCase:
             "gap", stream, positions, np.full(len(positions), np.nan)
         )
 
+    @_recorded
     def with_out_of_range(
         self, stream: str, *, count: int = 5, value: float = -999.0, spacing: int = 30
     ) -> SyntheticCase:
@@ -226,6 +511,7 @@ class SyntheticCase:
         starts = np.array(self._pick_runs(stream, count, 1, spacing, salt=4))
         return self._with_fault("out_of_range", stream, starts, np.full(count, value))
 
+    @_recorded
     def with_drift(
         self, stream: str, *, start: int, rate_per_day: float
     ) -> SyntheticCase:
@@ -242,6 +528,7 @@ class SyntheticCase:
         values = self.observed[stream].to_numpy()[start:] + rate_per_day * elapsed_days
         return self._with_fault("drift", stream, positions, values)
 
+    @_recorded
     def with_step(self, stream: str, *, start: int, size: float) -> SyntheticCase:
         """Add a constant offset from sample ``start`` on, like a bad recalibration.
 

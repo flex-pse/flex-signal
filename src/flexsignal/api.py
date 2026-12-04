@@ -10,7 +10,7 @@ These are the functions flex-orchestrator will wrap:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,28 @@ class RunResult:
     """The pipeline fitted on the run's data. Save it to reuse it on new data."""
     outputs: tuple[str, ...] = ()
     """Paths written for the spec's outputs."""
+    source: tuple[Any, Path | None] = field(
+        default=(None, None), repr=False, compare=False
+    )
+    """The data the run was given and its base directory, so
+    :meth:`plot_steps` can replay it."""
+
+    def plot_steps(self, streams: str | Sequence[str] | None = None, **options: Any):
+        """Draw what each step did to the run's data, one panel per stream.
+
+        See :meth:`flexsignal.FittedPipeline.plot_steps` for the figure and the
+        options (``truth``, ``window``, ``timezone``, ``title``, ``save``, ...).
+
+        Example:
+            >>> import flexsignal as fs
+            >>> from flexsignal.testing import synthetic
+            >>> raw = synthetic.plant(periods=288).with_spikes("flow").signal()
+            >>> hampel = fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0)
+            >>> result = fs.run(fs.Pipeline([hampel]).spec, raw)
+            >>> fig = result.plot_steps()
+        """
+        data, base_dir = self.source
+        return self.fitted.plot_steps(data, streams, base_dir=base_dir, **options)
 
     @property
     def data(self) -> pd.DataFrame:
@@ -151,4 +173,6 @@ def run(
             elif isinstance(output, CsvOutput):
                 write_csv(signal, path, include_flags=output.include_flags)
             written.append(str(path))
-    return RunResult(signal=signal, fitted=fitted, outputs=tuple(written))
+    return RunResult(
+        signal=signal, fitted=fitted, outputs=tuple(written), source=(data, root)
+    )

@@ -92,6 +92,107 @@ class GridValues:
     resampled: dict[str, int] = field(default_factory=dict)
     timestamp: dict[str, TimestampMark] = field(default_factory=dict)
 
+    def plot(
+        self,
+        columns: str | Sequence[str] | None = None,
+        *,
+        times: Sequence[Any] | None = None,
+        where: str = "post",
+        label: str | None = None,
+        color: str | None = None,
+        ylabel: str | None = None,
+        title: str | None = None,
+        ax: Any = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Draw the values as the model holds them: one step per time step.
+
+        One panel per column. To compare several results (two time zones, raw
+        and cleaned data), draw them into one axes:
+        ``fig = a.plot("flow", label="UTC"); b.plot("flow", ax=fig.axes[0],
+        label="local")``. Needs matplotlib (``pip install flex-signal[viz]``).
+
+        Args:
+            columns: One column, several, or None for every column with a
+                series.
+            times: The time steps, e.g. the model's time grid (default: 0, 1,
+                2, ...).
+            where: ``"post"``: a value starts at its step, as flex-pse labels
+                them; ``"pre"``: it ends there.
+            label: The legend label (default: the column).
+            color: The line's colour.
+            ylabel: The y-axis label (default: the column and its units).
+            title: The figure's title.
+            ax: Draw into this matplotlib axes (one column).
+            figsize: The figure's size.
+            save: ``"name"`` saves into the figure directory
+                (:func:`flexsignal.viz.configure`), True under
+                ``grid_<columns>``; None saves only with autosave on.
+
+        Returns:
+            The matplotlib figure.
+
+        Raises:
+            SignalConfigError: If there's no series to draw (``reduce`` gives
+                one number).
+        """
+        from flexsignal.viz.draw import Layer, draw_streams, name_of  # noqa: PLC0415
+        from flexsignal.viz.style import COLORS  # noqa: PLC0415
+
+        series = [c for c, v in self.values.items() if isinstance(v, list)]
+        if columns is None:
+            columns = series
+        columns = [columns] if isinstance(columns, str) else list(columns)
+        bad = [c for c in columns if c not in series]
+        if bad or not columns:
+            raise SignalConfigError(
+                f"no series to draw for {bad or columns}: the columns with one "
+                f"value per time step are {series} (reduce gives one number)."
+            )
+        layers = []
+        for column in columns:
+            values = self.values[column]
+            index = (
+                pd.Index(list(times)[: len(values)])
+                if times is not None
+                else (pd.RangeIndex(len(values)))
+            )
+            if isinstance(index, pd.DatetimeIndex) or (
+                len(index) and isinstance(index[0], pd.Timestamp)
+            ):
+                index = pd.DatetimeIndex(index)
+            layers.append(
+                Layer(
+                    column,
+                    pd.Series(values, index=index, dtype=float),
+                    label=label or column,
+                    color=color or COLORS["signal"],
+                    options={"drawstyle": f"steps-{where}", "lw": 1.4},
+                )
+            )
+        units = {c: self.units.get(c) for c in columns}
+        fig = draw_streams(
+            columns,
+            layers,
+            units=units,
+            title_text=title,
+            ax=ax,
+            figsize=figsize,
+            panel_height=2.2,
+            save=False,
+            name=name_of("grid", *columns),
+        )
+        axes = [ax] if ax is not None else fig.axes[: len(columns)]
+        if ylabel:
+            for panel in axes:
+                panel.set_ylabel(ylabel)
+        if times is None:
+            axes[-1].set_xlabel("time step")
+        from flexsignal.viz.saving import finish  # noqa: PLC0415
+
+        return finish(fig, save, name_of("grid", *columns))
+
     def to_overrides(
         self, rename: Mapping[str, str] | None = None, *, strict: bool = False
     ) -> dict[str, Any]:

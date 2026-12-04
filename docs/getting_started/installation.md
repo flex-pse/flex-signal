@@ -44,7 +44,8 @@ core dependencies. A missing extra is reported by name when a step that needs it
 
 | Extra | Contents |
 |---|---|
-| `tutorials` | marimo (pinned) and matplotlib, to run the [tutorials](../tutorials/index.md) |
+| `viz` | matplotlib, for the [plot methods](../how_to/visualize_a_pipeline.md) (`case.plot_steps()`, `pipeline.plot_steps(data)`, `frame.plot()`, ...) |
+| `tutorials` | marimo (pinned) and `viz`, to run the [tutorials](../tutorials/index.md) |
 | `units` | pint, for `convert_units` and `range` bounds in other units |
 | `anomaly` | pyod, ruptures and stumpy cleaners |
 | `pypots` | PyPOTS deep imputation and forecasting, with pygrinder |

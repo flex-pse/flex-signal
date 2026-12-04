@@ -21,13 +21,15 @@ Example:
 
 from importlib.metadata import version as _dist_version
 
-# Imported as modules: fs.handoff.to_grid, fs.eval.benchmark_imputers.
+# Imported as modules: fs.handoff.to_grid, fs.eval.benchmark_imputers,
+# fs.viz.configure.
 # flex-signal's adapters to optional libraries register their methods here;
 # the libraries themselves are imported only when a step runs.
 from flexsignal import (  # noqa: A004  (eval: the subpackage)
     adapters,  # noqa: E402,F401  (registers the adapters)
     eval,
     handoff,
+    viz,
 )
 from flexsignal.api import RunResult, fit, run
 from flexsignal.backends.models import register_model
@@ -87,4 +89,5 @@ __all__ = [
     "run",
     "select",
     "spec_hash",
+    "viz",
 ]

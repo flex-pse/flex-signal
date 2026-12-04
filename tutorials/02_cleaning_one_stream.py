@@ -10,44 +10,15 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.dates as mdates
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import QUALITY_FLAGS, Flag
     from flexsignal.testing import synthetic
 
-    return Flag, QUALITY_FLAGS, fs, mdates, mo, np, pd, plt, synthetic
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
+    return Flag, QUALITY_FLAGS, fs, mo, np, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -132,20 +103,25 @@ def _(Flag, case, clean_with, fs, score, score_table):
     return (in_range,)
 
 
-@app.cell
-def _(COLORS, in_range, plt, raw, style):
-    _fig, _axes = plt.subplots(2, 1, figsize=(9, 4), sharex=True)
-    _axes[0].plot(raw.values["flow"], color=COLORS["fault"], lw=0.8)
-    style(_axes[0], "raw").set_title(
-        "The -999 codes dwarf the real signal", loc="left", fontsize=10
-    )
-    _axes[1].plot(in_range.values["flow"], color=COLORS["signal"], lw=0.8)
-    style(_axes[1], "after range").set_title(
-        "After Range: the signal is visible again", loc="left", fontsize=10
-    )
-    _fig.tight_layout()
-    _fig
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    A pipeline draws what each of its steps did with `plot_steps`: the input
+    in grey, the result in blue, and one colour and marker per step. A value
+    a step removed is a hollow marker at its value before the step. The -999
+    codes are far below the scale, so they sit on the bottom edge, and the
+    legend counts them:
+    """)
     return
+
+
+@app.cell
+def _(fs, raw):
+    range_figure = fs.Pipeline(
+        [fs.clean.Range("flow", min=0, max=500)], name="range"
+    ).plot_steps(raw, figsize=(9, 3))
+    range_figure
+    return (range_figure,)
 
 
 @app.cell(hide_code=True)
@@ -221,48 +197,46 @@ def _(Flag, case, clean_with, fs, pd, score):
     return order_scores, rate_first, stuck_first
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `case.plot_detection(result)` scores a result against the faults the case
+    injected: a flagged fault is a green dot (*caught*), a flagged good value
+    an orange cross (*false alarm*), and an unflagged fault a hollow orange
+    square (*missed*), and the title counts them in view. `flag=` picks whose
+    flags count (here only `RateOfChange`'s), `kinds=` which injected faults
+    it should have caught (the spikes), and `window=` zooms in on the end of
+    the frozen run, where the two orders differ:
+    """)
+    return
+
+
 @app.cell
-def _(COLORS, Flag, case, mdates, pd, plt, rate_first, stuck_first, style):
+def _(Flag, case, mo, pd, rate_first, stuck_first):
     _stuck_mask = case.fault_mask("stuck", "flow")
     _end = _stuck_mask[_stuck_mask].index[-1]
-    _span = slice(_end - pd.Timedelta("1h"), _end + pd.Timedelta("1h"))
-    _fig, _axes = plt.subplots(1, 2, figsize=(10, 2.8), sharey=True)
-    for _ax, _result, _title in (
-        (_axes[0], rate_first, "rate_of_change before stuck"),
-        (_axes[1], stuck_first, "stuck before rate_of_change"),
-    ):
-        _ax.plot(
-            case.observed["flow"][_span],
-            color=COLORS["truth"],
-            lw=2.5,
-            label="observed",
+    order_figures = {
+        _order: case.plot_detection(
+            _result,
+            flag=Flag.RATE_OF_CHANGE,
+            kinds=["spike"],
+            window=(_end - pd.Timedelta("1h"), _end + pd.Timedelta("1h")),
+            figsize=(9, 2.6),
         )
-        _ax.plot(
-            _result.values["flow"][_span],
-            "o-",
-            ms=3,
-            lw=0.9,
-            color=COLORS["signal"],
-            label="kept",
+        for _order, _result in (
+            ("rate_of_change before stuck", rate_first),
+            ("stuck before rate_of_change", stuck_first),
         )
-        _wrong = _result.has_flag(Flag.RATE_OF_CHANGE)["flow"][_span]
-        _ax.plot(
-            case.observed["flow"][_span][_wrong],
-            "x",
-            ms=8,
-            mew=2,
-            color=COLORS["fault"],
-            label="removed as a jump",
-        )
-        _ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
-        style(_ax, "flow [m³/h]" if _ax is _axes[0] else None).set_title(
-            _title, loc="left", fontsize=10
-        )
-    _axes[0].legend(frameon=False, fontsize=8, loc="lower left")
-    _fig.suptitle("The end of the frozen run", x=0.01, ha="left", fontsize=10)
-    _fig.tight_layout()
-    _fig
-    return
+    }
+    # Display only (marimo): stack these outputs one above the other.
+    mo.vstack(
+        [
+            _item
+            for _o, _f in order_figures.items()
+            for _item in (mo.md(f"**{_o}**"), _f)
+        ]
+    )
+    return (order_figures,)
 
 
 @app.cell(hide_code=True)
@@ -314,51 +288,13 @@ def _(Flag, case, clean_with, fs, n_sigma, score, use_floor, window):
 
 
 @app.cell
-def _(COLORS, Flag, case, hampel_result, hampel_score, mo, plt, style):
-    _flagged = hampel_result.has_flag(Flag.OUTLIER)["flow"]
-    _spikes = case.fault_mask("spike", "flow")
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.plot(case.observed["flow"].clip(lower=0), color=COLORS["truth"], lw=0.8)
-    _ax.plot(
-        case.observed["flow"][_flagged & _spikes],
-        "o",
-        ms=6,
-        color=COLORS["filled"],
-        label="spike caught",
+def _(Flag, case, hampel_result):
+    # Score only Hampel's flags (OUTLIER) against the spikes.
+    hampel_figure = case.plot_detection(
+        hampel_result, flag=Flag.OUTLIER, kinds=["spike"], figsize=(9, 2.8)
     )
-    _ax.plot(
-        case.observed["flow"][_flagged & ~_spikes],
-        "x",
-        ms=6,
-        mew=2,
-        color=COLORS["fault"],
-        label="false alarm",
-    )
-    _ax.plot(
-        case.observed["flow"][~_flagged & _spikes],
-        "s",
-        ms=6,
-        mfc="none",
-        color=COLORS["fault"],
-        label="spike missed",
-    )
-    _ax.set_ylim(40, 170)
-    style(_ax, "flow [m³/h]")
-    _ax.legend(
-        frameon=False, ncol=3, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0)
-    )
-    _fig.tight_layout()
-    # Display only (marimo): stack these outputs one above the other.
-    mo.vstack(
-        [
-            mo.md(
-                f"**caught {hampel_score['caught']} of 6 spikes, "
-                f"{hampel_score['false alarms']} false alarms**"
-            ),
-            _fig,
-        ]
-    )
-    return
+    hampel_figure
+    return (hampel_figure,)
 
 
 @app.cell
@@ -437,7 +373,7 @@ def _(Flag, case, clean_with, fs, max_gap, mo, np):
 
 
 @app.cell
-def _(COLORS, Flag, case, filled, mdates, pd, plt, style):
+def _(case, filled, pd, viz):
     # Label each run of injected gap samples, and find a short one and the long one.
     _gaps = case.fault_mask("gap", "flow")
     _run_id = (~_gaps).cumsum()[_gaps]
@@ -445,37 +381,20 @@ def _(COLORS, Flag, case, filled, mdates, pd, plt, style):
     _run_lengths = _run_id.value_counts().sort_index()
     _short = _run_starts[_run_lengths.index[_run_lengths == 2][0]]
     _long = _run_starts[_run_lengths.idxmax()]
-    _fig, _axes = plt.subplots(1, 2, figsize=(10, 2.8))
+    _fig, _axes = viz.new_figure(1, 2, figsize=(10, 2.8))
     for _ax, _start, _title in (
         (_axes[0], _short, "a 10-minute dropout: filled"),
         (_axes[1], _long, "the 1-hour dropout: left as NaN"),
     ):
-        _span = slice(_start - pd.Timedelta("1h"), _start + pd.Timedelta("2h"))
-        _ax.plot(
-            case.clean["flow"][_span], color=COLORS["truth"], lw=2.5, label="fault-free"
-        )
-        _ax.plot(
-            filled.values["flow"][_span],
-            "o-",
-            ms=2.5,
-            lw=0.8,
-            color=COLORS["signal"],
+        # Filled values are green dots; what is still NaN is shaded orange.
+        filled.plot(
+            "flow",
+            truth=case.clean,
+            window=(_start - pd.Timedelta("1h"), _start + pd.Timedelta("2h")),
             label="cleaned",
+            title=_title,
+            ax=_ax,
         )
-        _imp = filled.has_flag(Flag.IMPUTED_SHORT)["flow"][_span]
-        _ax.plot(
-            filled.values["flow"][_span][_imp],
-            "o",
-            ms=5,
-            color=COLORS["filled"],
-            label="filled",
-        )
-        _ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
-        style(_ax, "flow [m³/h]" if _ax is _axes[0] else None).set_title(
-            _title, loc="left", fontsize=10
-        )
-    _axes[0].legend(frameon=False, fontsize=8)
-    _fig.tight_layout()
     _fig
     return
 
@@ -497,14 +416,19 @@ def _(mo):
 
 
 @app.cell
-def _(QUALITY_FLAGS, case, clean_with, fs, pd):
-    final = clean_with(
-        fs.clean.Range("flow", min=0, max=500),
-        fs.clean.Stuck("flow", min_duration="1h"),
-        fs.clean.RateOfChange("flow", max_rate=100, per="1h"),
-        fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
-        fs.impute.Interpolate("flow", max_gap="15min"),
+def _(QUALITY_FLAGS, case, fs, pd, raw):
+    cleanup = fs.Pipeline(
+        [
+            fs.clean.Range("flow", min=0, max=500),
+            fs.clean.Stuck("flow", min_duration="1h"),
+            fs.clean.RateOfChange("flow", max_rate=100, per="1h"),
+            fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
+            fs.impute.Interpolate("flow", max_gap="15min"),
+        ],
+        name="flow_cleanup",
     )
+    final_run = fs.run(cleanup.spec, raw)
+    final = final_run.signal
     removed = final.has_flag(QUALITY_FLAGS)["flow"]
     injected = (
         case.fault_mask("out_of_range", "flow")
@@ -512,48 +436,28 @@ def _(QUALITY_FLAGS, case, clean_with, fs, pd):
         | case.fault_mask("spike", "flow")
     )
     pd.Series(final.flag_counts()["flow"]["flags"], name="values").to_frame()
-    return final, injected, removed
+    return final, final_run, injected, removed
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `fs.run` returns the result and remembers its input, so it can draw what
+    each step did, here over the fault-free data (`truth=`). Removed values
+    are hollow markers at their value before the step; the values
+    `Interpolate` filled are solid, at their new value, and the gaps too long
+    to fill stay open in the blue result. A step that changed nothing (here
+    `Hampel`: `RateOfChange` already took every spike) has no entry in the
+    legend:
+    """)
+    return
 
 
 @app.cell
-def _(COLORS, Flag, final, plt, raw, style):
-    _flow = final.values["flow"]
-    _filled = final.has_flag(Flag.IMPUTED_SHORT)["flow"]
-    _fig, _ax = plt.subplots(figsize=(9, 3.0))
-    _ax.fill_between(
-        _flow.index,
-        0,
-        1,
-        where=_flow.isna(),
-        transform=_ax.get_xaxis_transform(),
-        color=COLORS["fault"],
-        alpha=0.2,
-        step="mid",
-        label="still NaN (longer than max_gap)",
-    )
-    _ax.plot(
-        raw.values["flow"].clip(lower=40),
-        color=COLORS["fault"],
-        lw=0.8,
-        label="raw (-999 drawn at 40)",
-    )
-    _ax.plot(_flow, color=COLORS["signal"], lw=0.8, label="cleaned")
-    _ax.plot(
-        _flow[_filled].index,
-        _flow[_filled],
-        "o",
-        ms=4,
-        color=COLORS["filled"],
-        label=f"filled ({int(_filled.sum())} values)",
-    )
-    _ax.set_ylim(35, 170)
-    style(_ax, "flow [m³/h]")
-    _ax.legend(
-        frameon=False, ncol=4, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0)
-    )
-    _fig.tight_layout()
-    _fig
-    return
+def _(case, final_run):
+    steps_figure = final_run.plot_steps(truth=case.clean)
+    steps_figure
+    return (steps_figure,)
 
 
 @app.cell
@@ -568,8 +472,8 @@ def _(Flag, final, mo):
     # Display only (marimo): render the result as formatted text.
     mo.md(f"""
     The green dots are the values `Interpolate` filled: the error codes, the
-    spikes and the short dropouts, each one or two samples long. Two gaps stay
-    empty on purpose, because they are longer than `max_gap="15min"`:
+    spikes and the short dropouts, each one or two samples long. Two gaps
+    stay empty on purpose, because they are longer than `max_gap="15min"`:
     {" and ".join(_gaps)}. One is the 1-hour dropout; the other is the
     {_stuck}-sample frozen run that `Stuck` removed. Guessing across hours of
     flow is not a job for interpolation. The imputers in a later tutorial fill
@@ -579,7 +483,21 @@ def _(Flag, final, mo):
 
 
 @app.cell
-def _(Flag, case, final, hampel_sweep, injected, order_scores, removed):
+def _(
+    Flag,
+    QUALITY_FLAGS,
+    case,
+    final,
+    hampel_figure,
+    hampel_score,
+    hampel_sweep,
+    injected,
+    order_figures,
+    order_scores,
+    range_figure,
+    removed,
+    steps_figure,
+):
     # These checks run when CI runs the tutorial as a script.
     assert removed.equals(injected), "removed exactly the injected faults"
     # Only the stuck run and the 1-hour dropout stay empty; everything else is filled.
@@ -587,12 +505,48 @@ def _(Flag, case, final, hampel_sweep, injected, order_scores, removed):
     assert _left[case.fault_mask("stuck", "flow")].all()  # the 3-hour frozen run
     assert not (_left & ~case.any_fault("flow")).any()  # no good value left empty
     assert int(_left.sum()) == 36 + 12  # plus the 1-hour dropout, nothing else
-    assert int(final.has_flag(Flag.IMPUTED_SHORT)["flow"].sum()) == 4 + 6 + 8
+    _filled = int(final.has_flag(Flag.IMPUTED_SHORT)["flow"].sum())
+    assert _filled == 4 + 6 + 8
     assert order_scores["false alarms"].tolist()[0] > 0
     assert order_scores["false alarms"].tolist()[1] == 0
     _strict = hampel_sweep.query("n_sigma == 6 and min_scale == 1.0")
     assert _strict["false alarms"].item() == 0 and _strict["caught"].item() == 6
     assert (hampel_sweep["caught"] == 6).all()
+
+    # The figures count what the tables count.
+    def _counts(score):
+        _alarms = score["false alarms"]
+        return (
+            f"flow: {score['caught']} caught, "
+            f"{_alarms} false alarm{'' if _alarms == 1 else 's'}, "
+            f"{score['missed']} missed"
+        )
+
+    # At the end of the frozen run, only rate_of_change-first raises alarms.
+    _rate_title, _stuck_title = (
+        _f.axes[0].get_title(loc="left") for _f in order_figures.values()
+    )
+    assert "flow: 0 caught, 0 false alarms" not in _rate_title
+    assert ", 0 false alarms," in _stuck_title
+    assert hampel_figure.axes[0].get_title(loc="left") == _counts(hampel_score)
+
+    def _legend(fig):
+        return [t.get_text() for t in fig.legends[0].get_texts()]
+
+    assert _legend(range_figure) == ["input", "result", "1. range: 4 removed"]
+    # Every step that did something is in the legend, with its count; Hampel,
+    # which found nothing left to remove, is not.
+    _flagged = final.flag_counts()["flow"]["flags"]
+    assert _legend(steps_figure) == [
+        "truth",
+        "input",
+        "result",
+        f"1. range: {_flagged['OUT_OF_RANGE']} removed",
+        f"2. stuck: {_flagged['STUCK']} removed",
+        f"3. rate_of_change: {_flagged['RATE_OF_CHANGE']} removed",
+        f"5. interpolate: {_filled} filled",
+    ]
+    assert "OUTLIER" not in _flagged
     return
 
 

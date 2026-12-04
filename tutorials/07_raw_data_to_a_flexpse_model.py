@@ -12,7 +12,6 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
     import pyomo.environ as pyo
@@ -20,7 +19,7 @@ def _():
     from flexparameterize import LinearRegressor
 
     import flexsignal as fs
-    from flexsignal import handoff
+    from flexsignal import handoff, viz
     from flexsignal.integrations import flexpse as fsp
     from flexsignal.testing import synthetic
 
@@ -34,38 +33,10 @@ def _():
         mo,
         np,
         pd,
-        plt,
         pyo,
         synthetic,
+        viz,
     )
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
 
 
 @app.cell(hide_code=True)
@@ -185,7 +156,7 @@ def _(build_model, copy, fs, fsp, handoff, pyo, raw):
     result = pyo.SolverFactory("appsi_highs").solve(model)
     status = str(result.solver.termination_condition)
     status
-    return SPEC, clean, grid, model, options, status, values
+    return SPEC, clean, grid, model, options, pipe, status, values
 
 
 @app.cell
@@ -241,33 +212,29 @@ def _(mo):
 
 
 @app.cell
-def _(COLORS, clean, grid, handoff, plt, style, zone_choice):
+def _(clean, grid, handoff, viz, zone_choice):
     _utc = handoff.to_grid(clean, grid, {"timezone": "UTC"}, columns=["flow"])
     _local = handoff.to_grid(
         clean, grid, {"timezone": zone_choice.value}, columns=["flow"]
     )
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.step(
-        grid,
-        _utc.values["flow"],
-        where="post",
-        color=COLORS["truth"],
-        lw=2,
+    # Each value holds over its hour, so GridValues.plot draws it as a step.
+    # The second result is drawn into the first one's axes.
+    _fig = _utc.plot(
+        "flow",
+        times=grid,
         label="as if the plant ran on UTC",
+        color=viz.COLORS["truth"],
+        ylabel="pump flow [m³/h]",
+        title="What the model's day reads, by time zone",
     )
-    _ax.step(
-        grid,
-        _local.values["flow"],
-        where="post",
-        color=COLORS["signal"],
-        lw=1.4,
-        label=f"{zone_choice.value}",
+    _local.plot(
+        "flow",
+        times=grid,
+        ax=_fig.axes[0],
+        label=zone_choice.value,
+        color=viz.COLORS["signal"],
+        ylabel="pump flow [m³/h]",
     )
-    style(_ax, "pump flow [m³/h]").set_title(
-        "What the model's day reads, by time zone", loc="left", fontsize=10
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _fig.tight_layout()
     _fig
     return
 
@@ -308,37 +275,41 @@ def _(case, clean, grid, handoff, np, options, raw):
 
 
 @app.cell
-def _(COLORS, clean_hours, grid, plt, raw_hours, style, true_hours):
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.step(
-        grid,
-        true_hours.values["flow"],
-        where="post",
-        color=COLORS["truth"],
-        lw=3,
+def _(case, pipe, raw):
+    # What each cleaning step did on the model's day (midnight to midnight in
+    # California, 08:00 to 08:00 UTC), drawn on the plant's clock.
+    pipe.plot_steps(
+        raw,
+        "flow",
+        truth=case.clean,
+        window=("2025-01-09 08:00", "2025-01-10 08:00"),
+        timezone="America/Los_Angeles",
+        title="The model's day: what the cleaning did",
+    )
+
+
+@app.cell
+def _(clean_hours, grid, raw_hours, true_hours, viz):
+    _fig = true_hours.plot(
+        "flow",
+        times=grid,
         label="true hourly flow",
+        color=viz.COLORS["truth"],
+        ylabel="pump flow [m³/h]",
+        title="The model's day, from raw and from cleaned data",
     )
-    _ax.step(
-        grid,
-        raw_hours.values["flow"],
-        where="post",
-        color=COLORS["fault"],
-        lw=1.2,
-        label="raw data",
-    )
-    _ax.step(
-        grid,
-        clean_hours.values["flow"],
-        where="post",
-        color=COLORS["signal"],
-        lw=1.2,
-        label="cleaned data",
-    )
-    style(_ax, "pump flow [m³/h]").set_title(
-        "The model's day, from raw and from cleaned data", loc="left", fontsize=10
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _fig.tight_layout()
+    for _hours, _label, _color in (
+        (raw_hours, "raw data", viz.COLORS["fault"]),
+        (clean_hours, "cleaned data", viz.COLORS["signal"]),
+    ):
+        _hours.plot(
+            "flow",
+            times=grid,
+            ax=_fig.axes[0],
+            label=_label,
+            color=_color,
+            ylabel="pump flow [m³/h]",
+        )
     _fig
     return
 
@@ -349,7 +320,11 @@ def _(clean_error, mo, raw_error, values):
     mo.md(f"""
     One `-999` error code falls on the model's day. It is one sample in
     twelve, but it drags that hour's mean **{raw_error:.0f} m³/h** below the
-    truth, and the raw data goes into the model with that error. The cleaned
+    truth, and the raw data goes into the model with that error. In the
+    first figure, the range check removes it (the hollow circle, drawn at the
+    panel's edge because -999 is far off the scale), and interpolation fills
+    the hole it leaves (solid diamonds), as it fills the dropout just before
+    08:00. The cleaned
     data is within **{clean_error:.1f} m³/h** of the truth every hour, and
     `values.estimated` says **{values.estimated["flow"]}** of its hours rest
     on samples the cleaning filled.
@@ -380,7 +355,7 @@ def _(mo):
 
 
 @app.cell
-def _(COLORS, grid, model, np, plt, pyo, style, values):
+def _(grid, model, np, pyo, values, viz):
     pump_flow = np.array(
         [pyo.value(model.site.pump.flow_in[t]) for t in model.site.pump.flow_in]
     )
@@ -390,12 +365,12 @@ def _(COLORS, grid, model, np, plt, pyo, style, values):
             for t in model.site.pump.power_electrical
         ]
     )
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
+    _fig, _ax = viz.new_figure(figsize=(9, 2.8))
     _ax.step(
         grid,
         values.values["flow"],
         where="post",
-        color=COLORS["signal"],
+        color=viz.COLORS["signal"],
         lw=1.4,
         label="flow fixed from data [m³/h]",
     )
@@ -403,13 +378,12 @@ def _(COLORS, grid, model, np, plt, pyo, style, values):
         grid,
         pump_power,
         where="post",
-        color=COLORS["filled"],
+        color=viz.COLORS["filled"],
         lw=1.4,
         label="pump power [kW]",
     )
-    style(_ax).set_title("The solved model", loc="left", fontsize=10)
+    _ax.set_title("The solved model", loc="left", fontsize=10)
     _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _fig.tight_layout()
     _fig
     return pump_flow, pump_power
 
@@ -455,14 +429,14 @@ def _(LinearRegressor, clean, fs, handoff):
 
 
 @app.cell
-def _(COLORS, X_test, X_train, coefficients, np, plt, scores, style, y_test, y_train):
+def _(X_test, X_train, coefficients, np, scores, viz, y_test, y_train):
     _flow = np.linspace(
         min(X_train["flow"].min(), X_test["flow"].min()),
         max(X_train["flow"].max(), X_test["flow"].max()),
         50,
     )
     _line = coefficients["intercept"] + coefficients["flow"] * _flow
-    _fig, _axes = plt.subplots(1, 2, figsize=(9, 3.2), sharex=True, sharey=True)
+    _fig, _axes = viz.new_figure(1, 2, figsize=(9, 3.2), sharex=True, sharey=True)
     _panels = [
         (
             _axes[0],
@@ -481,13 +455,19 @@ def _(COLORS, X_test, X_train, coefficients, np, plt, scores, style, y_test, y_t
     ]
     for _ax, _X, _y, _label, _title in _panels:
         _ax.plot(
-            _X["flow"], _y["pressure"], ".", ms=4, color=COLORS["signal"], label=_label
+            _X["flow"],
+            _y["pressure"],
+            ".",
+            ms=4,
+            color=viz.COLORS["signal"],
+            label=_label,
         )
-        _ax.plot(_flow, _line, color=COLORS["fault"], lw=1.4, label="fitted surrogate")
-        _ax.set_xlabel("flow [m³/h]", color="#4a5568")
-        style(_ax, "pressure [bar]").set_title(_title, loc="left", fontsize=10)
+        _ax.plot(
+            _flow, _line, color=viz.COLORS["fault"], lw=1.4, label="fitted surrogate"
+        )
+        _ax.set_xlabel("flow [m³/h]", color=viz.COLORS["text"])
+        viz.style(_ax, "pressure [bar]").set_title(_title, loc="left", fontsize=10)
         _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.tight_layout()
     _fig
     return
 

@@ -66,6 +66,69 @@ class BacktestResult:
             table["skill"] = 1.0 - table["rmse"] / table["stream"].map(base)
         return table
 
+    def plot(
+        self,
+        stream: str | None = None,
+        *,
+        methods: Sequence[str] | None = None,
+        folds: int | Sequence[int] | str | None = None,
+        interval: str | bool | None = None,
+        errors: bool = False,
+        timezone: str | None = None,
+        colors: Mapping[str, str] | None = None,
+        ylabel: str | None = None,
+        title: str | None = None,
+        figsize: tuple[float, float] | None = None,
+        legend_loc: str | None = "right",
+        save: Any = None,
+    ) -> Any:
+        """Draw every fold's forecasts against what happened.
+
+        Each method's mean RMSE (and skill against the baseline) is in the
+        legend. Needs matplotlib (``pip install flex-signal[viz]``).
+
+        Args:
+            stream: The stream (default: the first one forecast).
+            methods: Which methods (default: all, in the backtest's order).
+            folds: Which folds: an index, several, ``"last"``, or None for all.
+            interval: Which method's quantile interval to shade (default: the
+                first method's, if it has quantiles); False for none.
+            errors: Add a panel of forecast minus actual, with the interval
+                shaded relative to actual too (where a narrow one is visible).
+            timezone: Show the times in this zone.
+            colors: ``{method: colour}``.
+            ylabel: The y-axis label.
+            title: The figure's title.
+            figsize: The figure's size.
+            legend_loc: ``"above"`` or ``"right"`` of the axes, a matplotlib
+                ``loc`` inside them, or None for no legend.
+            save: ``"name"`` saves into the figure directory
+                (:func:`flexsignal.viz.configure`), True under
+                ``backtest_<stream>``; None saves only with autosave on.
+
+        Returns:
+            The matplotlib figure.
+        """
+        from flexsignal.viz.backtests import draw_backtest  # noqa: PLC0415
+
+        return draw_backtest(
+            self.forecasts,
+            self.summary(),
+            self.baseline,
+            stream,
+            methods=methods,
+            folds=folds,
+            interval=interval,
+            errors=errors,
+            timezone=timezone,
+            colors=colors,
+            ylabel=ylabel,
+            title_text=title,
+            figsize=figsize,
+            legend_loc=legend_loc,
+            save=save,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return the scores and summary as JSON-able lists of records."""
 

@@ -408,6 +408,38 @@ class Pipeline:
         """Fit every step; return the fitted pipeline and transformed training data."""
         return self._fit(data, base_dir, progress, run_last_forecast=True)
 
+    def plot_steps(
+        self,
+        data: DataLike = None,
+        streams: str | Sequence[str] | None = None,
+        *,
+        truth: Any = None,
+        window: Any = None,
+        timezone: str | None = None,
+        base_dir: str | Path | None = None,
+        ylabel: str | Mapping[str, str] | None = None,
+        title: str | None = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Fit the pipeline on ``data``, then draw what each step did to it.
+
+        It is ``pipeline.fit(data).plot_steps(data, ...)``; see
+        :meth:`FittedPipeline.plot_steps`.
+        """
+        return self.fit(data, base_dir=base_dir).plot_steps(
+            data,
+            base_dir=base_dir,
+            streams=streams,
+            truth=truth,
+            window=window,
+            timezone=timezone,
+            ylabel=ylabel,
+            title=title,
+            figsize=figsize,
+            save=save,
+        )
+
     def _fit(
         self,
         data: DataLike,
@@ -492,18 +524,113 @@ class FittedPipeline:
         Returns:
             The transformed SignalFrame, with one history record per step.
         """
+        return self._run(data, base_dir=base_dir, progress=progress)[-1]
+
+    def trace(
+        self, data: DataLike = None, *, base_dir: str | Path | None = None
+    ) -> list[SignalFrame]:
+        """Apply the fitted steps and keep the frame after every one of them.
+
+        It is :meth:`transform`, but the intermediate frames are kept, so you can
+        see what each step did (:meth:`plot_steps` draws them).
+
+        Args:
+            data: The data (see :func:`~flexsignal.pipeline.bind_inputs`).
+            base_dir: Directory for relative input file paths.
+
+        Returns:
+            The input, then the frame after each step: ``len(spec.steps) + 1``
+            frames, the last of them what :meth:`transform` returns.
+        """
+        return self._run(data, base_dir=base_dir)
+
+    def plot_steps(
+        self,
+        data: DataLike = None,
+        streams: str | Sequence[str] | None = None,
+        *,
+        truth: Any = None,
+        window: Any = None,
+        timezone: str | None = None,
+        base_dir: str | Path | None = None,
+        ylabel: str | Mapping[str, str] | None = None,
+        title: str | None = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Draw what each step did, one panel per stream it changed.
+
+        The input is a grey line and the result a blue one; every step has its
+        own colour and marker, at the values it removed (hollow, at their value
+        before) and the values it filled or changed (solid, at their new
+        value). A step that rewrote most of a stream (a calibration, a
+        resample) is drawn as its output line. Needs matplotlib
+        (``pip install flex-signal[viz]``).
+
+        Args:
+            data: The data to run the pipeline on.
+            streams: One stream, several, or None for every stream a step
+                changed.
+            truth: A reference with the same stream names (e.g. a synthetic
+                case's ``clean`` data), drawn underneath.
+            window: Draw only ``(start, end)``.
+            timezone: Show the times in this zone (default: UTC).
+            base_dir: Directory for relative input file paths.
+            ylabel: The y label, or ``{stream: label}`` (default: the stream
+                and its units).
+            title: The figure's title.
+            figsize: The figure's size.
+            save: ``"name"`` saves into the figure directory
+                (:func:`flexsignal.viz.configure`), True under
+                ``steps_<pipeline name>``; None saves only with autosave on.
+
+        Returns:
+            The matplotlib figure.
+
+        Example:
+            >>> import flexsignal as fs
+            >>> from flexsignal.testing import synthetic
+            >>> raw = synthetic.plant(periods=288).with_spikes("flow").signal()
+            >>> hampel = fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0)
+            >>> fitted = fs.Pipeline([hampel], name="despike").fit(raw)
+            >>> fig = fitted.plot_steps(raw)
+        """
+        from flexsignal.viz.frames import plot_trace  # noqa: PLC0415
+
+        return plot_trace(
+            self.trace(data, base_dir=base_dir),
+            name=self.spec.name or "pipeline",
+            streams=streams,
+            truth=truth,
+            window=window,
+            timezone=timezone,
+            ylabel=ylabel,
+            title=title,
+            figsize=figsize,
+            save=save,
+        )
+
+    def _run(
+        self,
+        data: DataLike,
+        *,
+        base_dir: str | Path | None = None,
+        progress: Progress | None = None,
+    ) -> list[SignalFrame]:
         sf = bind_inputs(self.spec, data, base_dir=base_dir)
+        frames = [sf]
         n = len(self.spec.steps)
         for i, (step, state) in enumerate(
             zip(self.spec.steps, self.states, strict=True)
         ):
             after = step.transform(sf, state)
             sf = after.with_record(step_record(i, step, sf, after, self.spec_hash))
+            frames.append(sf)
             if progress is not None:
                 progress((i + 1) / n, f"transform {step.kind}")
         if progress is not None and n == 0:
             progress(1.0, "transform done")
-        return sf
+        return frames
 
     def report(self, result: SignalFrame | None = None) -> dict[str, Any]:
         """Summarize the pipeline and, optionally, one result, as a JSON-able dict.

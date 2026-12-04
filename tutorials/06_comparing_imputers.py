@@ -10,11 +10,11 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import Flag
     from flexsignal.eval import benchmark_imputers, hide_values, summarize
     from flexsignal.testing import synthetic
@@ -27,38 +27,10 @@ def _():
         mo,
         np,
         pd,
-        plt,
         summarize,
         synthetic,
+        viz,
     )
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
 
 
 @app.cell(hide_code=True)
@@ -90,26 +62,14 @@ def _(synthetic):
 
 
 @app.cell
-def _(COLORS, clean, plt, style):
-    _week = clean.values.loc["2025-01-06":"2025-01-12"]
-    _fig, _ax = plt.subplots(figsize=(9, 2.6))
-    _ax.fill_between(
-        _week.index,
-        0,
-        1,
-        where=_week["pump_on"] == 0,
-        transform=_ax.get_xaxis_transform(),
-        color=COLORS["excluded"],
-        label="pump off",
+def _(clean):
+    # The flow, and the pump's on/off state that explains its drops to 0.
+    clean.plot(
+        ["flow", "pump_on"],
+        window=("2025-01-06", "2025-01-12 23:55"),
+        title="The first week: a daily cycle, broken by pump stops",
+        figsize=(9, 3.8),
     )
-    _ax.plot(_week["flow"], color=COLORS["signal"], lw=0.8, label="flow")
-    style(_ax, "flow [m³/h]").set_title(
-        "The first week: a daily cycle, broken by pump stops", loc="left", fontsize=10
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _fig.tight_layout()
-    _fig
-    return
 
 
 @app.cell(hide_code=True)
@@ -241,7 +201,7 @@ def _(GAPS, mo):
 
 
 @app.cell
-def _(COLORS, FILL_COLORS, candidates, clean, fs, gap_choice, np, pd, plt, style):
+def _(candidates, clean, draw_fills, fs, gap_choice, np, pd):
     # Hide the samples of one gap, centred on the start of the third pump stop.
     _pump = clean.values["pump_on"].to_numpy()
     _stop = np.flatnonzero(np.diff(_pump) < 0)[2] + 1
@@ -250,51 +210,62 @@ def _(COLORS, FILL_COLORS, candidates, clean, fs, gap_choice, np, pd, plt, style
     _values = clean.values
     _values.iloc[_where, _values.columns.get_loc("flow")] = np.nan
     _masked = clean.evolve(values=_values)
-    _span = slice(
-        max(_where[0] - 3 * len(_where) - 12, 0), _where[-1] + 3 * len(_where) + 12
-    )
-    _fig, _axes = plt.subplots(1, 2, figsize=(10, 3.0), sharey=True)
-    _times = clean.index[_span]
-    _groups = (
-        ("Uses only the flow", ["linear", "kalman + daily cycle"]),
-        (
-            "Also uses pressure (and temperature)",
-            ["regression on pressure", "knn", "iterative"],
-        ),
-    )
-    for _ax, (_title, _names) in zip(_axes, _groups, strict=True):
-        _ax.plot(
-            _times,
-            clean.values["flow"].iloc[_span],
-            color=COLORS["truth"],
-            lw=2,
-            label="hidden truth",
+    one_gap_hidden = pd.Series(False, index=clean.index)
+    one_gap_hidden.iloc[_where] = True
+    one_gap_fills = {
+        _name: fs.Pipeline([candidates[_name]]).fit_transform(_masked)[1]
+        for _name in (
+            "linear",
+            "kalman + daily cycle",
+            "regression on pressure",
+            "knn",
+            "iterative",
         )
-        _ax.plot(
-            _times,
-            _masked.values["flow"].iloc[_span],
-            color=COLORS["signal"],
-            lw=1,
-            label="what the imputer sees",
+    }
+    _pad = 3 * len(_where) + 12
+    _window = (
+        clean.index[max(_where[0] - _pad, 0)],
+        clean.index[min(_where[-1] + _pad, len(clean) - 1)],
+    )
+    draw_fills(
+        one_gap_fills,
+        _masked,
+        one_gap_hidden,
+        _window,
+        f"One {gap_choice.value} gap, five fills",
+    )
+    return one_gap_fills, one_gap_hidden
+
+
+@app.cell
+def _(FILL_COLORS, clean, np, viz):
+    def draw_fills(fills, masked, hidden, window, title):
+        """The true flow, each fill in its method's colour, and what they saw."""
+        truth = clean.values["flow"][hidden]
+        fig = clean.plot(
+            "flow",
+            window=window,
+            label="true flow",
+            color=viz.COLORS["truth"],
+            title=title,
+            figsize=(10, 3.4),
         )
-        for _name in _names:
-            _, _out = fs.Pipeline([candidates[_name]]).fit_transform(_masked)
-            _ax.plot(
-                clean.index[_where],
-                _out.values["flow"].iloc[_where],
-                {"knn": "x", "iterative": "+"}.get(_name, "."),
-                ms=4 if _name not in ("knn", "iterative") else 5,
-                color=FILL_COLORS[_name],
-                label=_name,
+        for name, out in fills.items():
+            error = np.sqrt(np.mean((out.values["flow"][hidden] - truth) ** 2))
+            # With the masked data's flags, a fill is a line in its method's
+            # colour, not the dots every filled value gets.
+            out.evolve(flags=masked.flags).plot(
+                "flow",
+                ax=fig.axes[0],
+                window=window,
+                label=f"{name} (rms error {error:.1f})",
+                color=FILL_COLORS[name],
             )
-        style(_ax).set_title(_title, loc="left", fontsize=10)
-        _ax.tick_params(axis="x", labelrotation=30, labelsize=8)
-        _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _axes[0].set_ylabel("flow [m³/h]", color="#4a5568")
-    _fig.suptitle(f"One hidden {gap_choice.value} gap", x=0.01, ha="left", fontsize=10)
-    _fig.tight_layout()
-    _fig
-    return
+        # The data the imputers saw goes on top; its hidden values are "missing".
+        masked.plot("flow", ax=fig.axes[0], window=window, label="observed")
+        return fig
+
+    return (draw_fills,)
 
 
 @app.cell(hide_code=True)
@@ -302,8 +273,10 @@ def _(mo):
     mo.md(r"""
     For a short gap every method does about as well as the noise allows. For
     a long one the line just joins the two ends, and the daily cycle is no
-    help, because the pump stops inside the gap. The three methods on the
-    right all see the pressure, so they all see the stop.
+    help, because the pump stops inside the gap. Regression, knn and
+    iterative all see the pressure, so they all see the stop. The legend
+    gives each fill's RMS error over the hidden values, which are shaded
+    orange: `missing` in the data the imputers saw.
 
     ## The benchmark
 
@@ -328,23 +301,26 @@ def _(GAPS, benchmark_imputers, candidates, clean, summarize):
 
 
 @app.cell
-def _(FILL_COLORS, GAPS, plt, rmse, style):
-    _fig, _ax = plt.subplots(figsize=(7, 3.2))
-    _dotted = {"pchip", "kalman", "iterative"}  # so overlapping lines stay visible
-    for _name, _color in FILL_COLORS.items():
-        _ls = ":" if _name in _dotted else "-"
-        _ax.plot(
-            GAPS, rmse.loc[_name], ls=_ls, marker="o", ms=3, color=_color, label=_name
-        )
-    _ax.set_yscale("log")
-    _ax.set_xlabel("gap length", color="#4a5568")
-    style(_ax, "RMS error [m³/h], log scale").set_title(
+def _(FILL_COLORS, rmse, viz):
+    # A summary table has no plot method of its own: draw it with pandas into a
+    # flex-signal figure, one line per imputer across the gap lengths.
+    _fig, _ax = viz.new_figure(figsize=(7, 3.2))
+    # Dot the lines that lie on top of others, so they all stay visible.
+    _dotted = {"pchip", "kalman", "iterative"}
+    rmse.T.plot(
+        ax=_ax,
+        logy=True,
+        color=[FILL_COLORS[_name] for _name in rmse.index],
+        style=["o:" if _name in _dotted else "o-" for _name in rmse.index],
+        ms=4,
+        lw=1.4,
+    )
+    _ax.set_xlabel("gap length", color=viz.COLORS["text"])
+    viz.style(_ax, "RMS error [m³/h], log scale").set_title(
         "Error of the fill, by gap length", loc="left", fontsize=10
     )
-    _ax.legend(frameon=False, fontsize=8, loc="center left", bbox_to_anchor=(1, 0.5))
-    _fig.tight_layout()
+    _ax.legend(frameon=False, fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1))
     _fig
-    return
 
 
 @app.cell(hide_code=True)
@@ -382,14 +358,14 @@ def _(GAPS, candidates, clean, fill_gap_choice, fs, hide_values, np):
     fill_hidden = _hidden["flow"].to_numpy()
     fill_masked = _masked
     fills = {
-        _name: fs.Pipeline([_step]).fit_transform(_masked)[1].values["flow"]
+        _name: fs.Pipeline([_step]).fit_transform(_masked)[1]
         for _name, _step in candidates.items()
     }
     # Split the hidden samples into the six separate gaps.
     _pos = np.flatnonzero(fill_hidden)
     fill_runs = np.split(_pos, np.flatnonzero(np.diff(_pos) > 1) + 1)
     _truth = clean.values["flow"].to_numpy()
-    _linear = fills["linear"].to_numpy()
+    _linear = fills["linear"].values["flow"].to_numpy()
     worst_run = int(
         np.argmax([np.mean((_linear[r] - _truth[r]) ** 2) for r in fill_runs])
     )
@@ -412,58 +388,24 @@ def _(fill_runs, mo, worst_run):
 
 @app.cell
 def _(
-    COLORS,
-    FILL_COLORS,
-    clean,
-    fill_gap_choice,
-    fill_masked,
-    fill_runs,
-    fills,
-    np,
-    plt,
-    run_choice,
-    style,
+    clean, draw_fills, fill_gap_choice, fill_masked, fill_runs, fills, pd, run_choice
 ):
     _run = fill_runs[run_choice.value - 1]
     _pad = max(2 * len(_run), 24)
-    _span = slice(max(_run[0] - _pad, 0), min(_run[-1] + _pad + 1, len(clean)))
-    _times = clean.index[_span]
-    _truth = clean.values["flow"]
-    _fig, _axes = plt.subplots(2, 4, figsize=(11, 4.6), sharex=True, sharey=True)
-    for _ax, (_name, _filled) in zip(_axes.flat, fills.items(), strict=False):
-        _error = np.sqrt(np.mean((_filled.iloc[_run] - _truth.iloc[_run]) ** 2))
-        _ax.plot(_times, _truth.iloc[_span], color=COLORS["truth"], lw=2.5)
-        _ax.plot(
-            _times,
-            fill_masked.values["flow"].iloc[_span],
-            color=COLORS["signal"],
-            lw=0.8,
-        )
-        _ax.plot(
-            clean.index[_run], _filled.iloc[_run], ".", ms=3, color=FILL_COLORS[_name]
-        )
-        style(_ax).set_title(
-            f"{_name}\nerror {_error:.1f} m³/h", loc="left", fontsize=9
-        )
-        _ax.tick_params(axis="x", labelrotation=30, labelsize=7)
-    # The eighth panel holds the legend.
-    _key = _axes.flat[-1]
-    _key.axis("off")
-    _key.plot([], [], color=COLORS["truth"], lw=2.5, label="hidden truth")
-    _key.plot([], [], color=COLORS["signal"], lw=0.8, label="what the imputer sees")
-    _key.plot([], [], ".", color="#4a5568", label="the imputer's fill")
-    _key.legend(frameon=False, fontsize=8, loc="center left")
-    for _ax in _axes[:, 0]:
-        _ax.set_ylabel("flow [m³/h]", color="#4a5568")
-    _fig.suptitle(
-        f"Gap {run_choice.value} of {len(fill_runs)}, {fill_gap_choice.value} long",
-        x=0.01,
-        ha="left",
-        fontsize=10,
+    _window = (
+        clean.index[max(_run[0] - _pad, 0)],
+        clean.index[min(_run[-1] + _pad, len(clean) - 1)],
     )
-    _fig.tight_layout()
-    _fig
-    return
+    # The same figure as for the one gap above; the error is over this gap.
+    _this_gap = pd.Series(False, index=clean.index)
+    _this_gap.iloc[_run] = True
+    draw_fills(
+        fills,
+        fill_masked,
+        _this_gap,
+        _window,
+        f"Gap {run_choice.value} of {len(fill_runs)}, {fill_gap_choice.value} long",
+    )
 
 
 @app.cell(hide_code=True)
@@ -570,9 +512,22 @@ def _(mo):
 
 
 @app.cell
-def _(boundary, comparison, coverage, quick_rmse, rms_error, rmse, tiered_rmse):
+def _(
+    boundary,
+    comparison,
+    coverage,
+    one_gap_fills,
+    one_gap_hidden,
+    quick_rmse,
+    rms_error,
+    rmse,
+    tiered_rmse,
+):
     # These checks run when CI runs the tutorial as a script.
     assert rms_error < 3
+    # Every method filled the whole hand-made gap.
+    for _out in one_gap_fills.values():
+        assert _out.values["flow"][one_gap_hidden].notna().all()
     assert quick_rmse.loc["linear", "30min"] < quick_rmse.loc["regression", "30min"]
     assert quick_rmse.loc["linear", "6h"] > quick_rmse.loc["regression", "6h"]
     assert (coverage == 1.0).all().all()

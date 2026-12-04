@@ -23,7 +23,6 @@ def _():
 
     import eeco.costs as eeco_costs
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
     import pyomo.environ as pyo
@@ -32,7 +31,7 @@ def _():
     from flexparameterize.regression.arima import ArimaRegressor
 
     import flexsignal as fs
-    from flexsignal import handoff
+    from flexsignal import handoff, viz
     from flexsignal.integrations import flexpse as fsp
     from flexsignal.testing import synthetic
 
@@ -50,46 +49,23 @@ def _():
         mo,
         np,
         pd,
-        plt,
         price_series,
         pyo,
         synthetic,
         tempfile,
+        viz,
     )
 
 
 @app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
+def _(viz):
     # One colour and line style per case, used in every panel of the last figure.
     CASE_LOOKS = [
-        {"color": "#4a5568", "ls": "-", "lw": 1.6},  # baseline
-        {"color": COLORS["signal"], "ls": "-", "lw": 1.6},  # scheduled, measured
-        {"color": COLORS["fault"], "ls": "--", "lw": 1.4},  # scheduled, forecast
+        {"color": viz.COLORS["text"], "ls": "-", "lw": 1.6},  # baseline
+        {"color": viz.COLORS["signal"], "ls": "-", "lw": 1.6},  # scheduled, measured
+        {"color": viz.COLORS["fault"], "ls": "--", "lw": 1.4},  # scheduled, forecast
     ]
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return CASE_LOOKS, COLORS, style
+    return (CASE_LOOKS,)
 
 
 @app.cell(hide_code=True)
@@ -170,36 +146,34 @@ def _(pd, synthetic):
 
 
 @app.cell
-def _(COLORS, case, plt, raw, style):
+def _(case, raw, viz):
     _obs = raw.values
-    _fig, (_ax, _bx) = plt.subplots(
-        2, 1, figsize=(9, 4.6), sharex=True, gridspec_kw={"height_ratios": [1, 1.6]}
+    _fig, (_ax, _bx) = viz.new_figure(
+        2, 1, figsize=(9, 4.6), sharex=True, height_ratios=[1, 1.6]
     )
-    _ax.plot(_obs["feed"], color=COLORS["signal"], lw=0.8, label="feed")
-    style(_ax, "feed [m³/h]").set_title(
+    _ax.plot(_obs["feed"], color=viz.COLORS["signal"], lw=0.8, label="feed")
+    viz.style(_ax, "feed [m³/h]").set_title(
         "The digester's data, 1 to 23 January", loc="left", fontsize=10
     )
     _bx.plot(
         case.underlying["biogas"],
-        color=COLORS["truth"],
+        color=viz.COLORS["truth"],
         lw=2,
         alpha=0.6,
         label="true gas rate",
     )
-    _bx.plot(_obs["biogas"], color=COLORS["fault"], lw=0.7, label="online meter")
+    _bx.plot(_obs["biogas"], color=viz.COLORS["fault"], lw=0.7, label="online meter")
     _bx.plot(
         _obs["biogas_lab"].dropna(),
-        ".",
-        ms=4,
-        color=COLORS["filled"],
+        "D",
+        ms=2.5,
+        color=viz.COLORS["text"],
         label="lab",
     )
-    style(_bx, "biogas [m³/h]")
+    viz.style(_bx, "biogas [m³/h]")
     _bx.legend(frameon=False, ncol=3, fontsize=8, loc="lower left")
-    _fig.autofmt_xdate()
-    _fig.tight_layout()
+    _bx.tick_params(axis="x", labelrotation=30)
     _fig
-    return
 
 
 @app.cell
@@ -403,48 +377,43 @@ def _(case, clean, np, pd, result):
 
 
 @app.cell
-def _(COLORS, case, clean, fs, pd, plt, raw, style):
-    # Three days around the stuck run.
+def _(case, clean, pd, raw, viz):
+    # Three days around the stuck run, in one axes: the raw meter (orange),
+    # the lab samples (dark diamonds), and biogas_cal (blue) on the true gas
+    # rate (grey), with the values the imputer filled in green.
     _start = case.fault_mask("stuck", "biogas").idxmax() - pd.Timedelta("1D")
-    _span = slice(_start, _start + pd.Timedelta("3D"))
-    _obs = raw.values.loc[_span]
-    _out = clean.values.loc[_span]
-    _rejected = (
-        clean.has_flag(fs.Flag.OUTLIER | fs.Flag.STUCK)["biogas"]
-        .reindex(_obs.index)
-        .fillna(False)
+    _window = (_start, _start + pd.Timedelta("3D"))
+    stuck_figure = raw.plot(
+        "biogas",
+        window=_window,
+        label="online meter",
+        color=viz.COLORS["fault"],
+        title="Cleaned and corrected, at 15 minutes",
+        figsize=(9, 3.4),
     )
-    _fig, _ax = plt.subplots(figsize=(9, 3.2))
+    _ax = stuck_figure.axes[0]
+    _lab = raw.values["biogas_lab"].dropna()[_window[0] : _window[1]]
+    # Our own points go on the figure before the last plot call, so the
+    # figure legend that call redraws includes them.
     _ax.plot(
-        case.underlying["biogas"].loc[_span],
-        color=COLORS["truth"],
-        lw=3,
-        alpha=0.6,
-        label="true gas rate",
+        viz.wall_clock(_lab.index),
+        _lab,
+        "D",
+        ms=4,
+        color=viz.COLORS["text"],
+        zorder=5,
+        label="lab",
     )
-    _ax.plot(_obs["biogas"], color=COLORS["fault"], lw=0.8, label="online meter")
-    _ax.plot(
-        _obs["biogas"][_rejected],
-        "o",
-        ms=5,
-        mfc="none",
-        color=COLORS["fault"],
-        label="rejected",
+    clean.plot(
+        "biogas_cal",
+        ax=_ax,
+        window=_window,
+        truth=case.underlying["biogas"],
+        label="biogas_cal",
     )
-    _ax.plot(_out["biogas_cal"], color=COLORS["signal"], lw=1.1, label="biogas_cal")
-    _ax.plot(
-        _obs["biogas_lab"].dropna(), ".", ms=6, color=COLORS["filled"], label="lab"
-    )
-    style(_ax, "biogas [m³/h]").set_title(
-        "Cleaned and corrected, at 15 minutes", loc="left", fontsize=10
-    )
-    _ax.legend(
-        frameon=False, ncol=5, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.08)
-    )
-    _fig.autofmt_xdate()
-    _fig.tight_layout()
-    _fig
-    return
+    _ax.set_ylabel("biogas [m³/h]")
+    stuck_figure
+    return (stuck_figure,)
 
 
 @app.cell
@@ -574,25 +543,27 @@ def _(ArimaRegressor, DAY, clean, fs, handoff, pd):
 
 
 @app.cell
-def _(COLORS, OUT_VAR, X_test, arima_pred, plt, style, y_test, yesterday):
-    _fig, _ax = plt.subplots(figsize=(9, 3.0))
-    _ax.plot(y_test[OUT_VAR], color=COLORS["truth"], lw=2.5, label="biogas_cal")
-    _ax.plot(arima_pred, color=COLORS["signal"], lw=1.3, label="ARIMA surrogate")
+def _(OUT_VAR, X_test, arima_pred, viz, y_test, yesterday):
+    _fig, _ax = viz.new_figure(figsize=(9, 3.0))
+    _ax.plot(y_test[OUT_VAR], color=viz.COLORS["truth"], lw=2.5, label="biogas_cal")
+    _ax.plot(arima_pred, color=viz.COLORS["signal"], lw=1.3, label="ARIMA surrogate")
     _ax.plot(
-        yesterday, color=COLORS["fault"], lw=1.0, ls="--", label="yesterday's profile"
+        yesterday,
+        color=viz.COLORS["fault"],
+        lw=1.0,
+        ls="--",
+        label="yesterday's profile",
     )
     _feed = _ax.twinx()
-    _feed.plot(X_test, color=COLORS["filled"], lw=0.8, alpha=0.6)
-    _feed.set_ylabel("feed [m³/h] (green)", color=COLORS["filled"], fontsize=9)
-    _feed.tick_params(colors=COLORS["filled"], labelsize=8)
-    style(_ax, "biogas [m³/h]").set_title(
+    _feed.plot(X_test, color=viz.COLORS["filled"], lw=0.8, alpha=0.6)
+    _feed.set_ylabel("feed [m³/h] (green)", color=viz.COLORS["filled"], fontsize=9)
+    _feed.tick_params(colors=viz.COLORS["filled"], labelsize=8)
+    viz.style(_ax, "biogas [m³/h]").set_title(
         f"The held-out day, {y_test.index[0].date()}", loc="left", fontsize=10
     )
     _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.autofmt_xdate()
-    _fig.tight_layout()
+    _ax.tick_params(axis="x", labelrotation=30)
     _fig
-    return
 
 
 @app.cell(hide_code=True)
@@ -695,41 +666,29 @@ def _(DAILY, DAY, fs, pd, pipe, raw):
 
 
 @app.cell
-def _(COLORS, DAY, backtest_summary, clean, feed_forecast, fs, pd, plt, style):
-    _ahead = feed_forecast.has_flag(fs.Flag.FORECAST)["feed"]
-    _fc = feed_forecast.values.loc[_ahead]
-    _span = slice(DAY - pd.Timedelta("2D"), DAY + pd.Timedelta("1D"))
+def _(DAY, backtest_summary, clean, feed_forecast, pd, viz):
     forecast_skill = float(
         backtest_summary.set_index("method").loc["forecast_regression", "skill"]
     )
-    _fig, _ax = plt.subplots(figsize=(9, 3.0))
-    _ax.plot(
-        clean.values["feed"].loc[_span],
-        color=COLORS["truth"],
-        lw=1.6,
-        label="cleaned feed (the model day: what will happen)",
+    # Two days of history and the forecast with its 10-90% interval; then the
+    # cleaned feed of the model day (what will happen) drawn into the same
+    # axes, so the figure keeps one legend.
+    forecast_figure = feed_forecast.plot(
+        "feed",
+        window=(DAY - pd.Timedelta("2D"), DAY + pd.Timedelta("1D")),
+        title=(
+            f"Tomorrow's feed; backtest skill vs seasonal-naive {forecast_skill:+.2f}"
+        ),
     )
-    _ax.fill_between(
-        _fc.index,
-        _fc["feed__q10"],
-        _fc["feed__q90"],
-        color=COLORS["signal"],
-        alpha=0.15,
-        lw=0,
-        label="80% interval",
+    clean.plot(
+        "feed",
+        ax=forecast_figure.axes[0],
+        window=(DAY, DAY + pd.Timedelta("1D")),
+        label="what happened",
+        color=viz.COLORS["truth"],
     )
-    _ax.plot(_fc["feed"], color=COLORS["signal"], lw=1.4, label="forecast")
-    _ax.axvline(DAY, color="#a0aec0", lw=0.8)
-    style(_ax, "feed [m³/h]").set_title(
-        f"Tomorrow's feed; backtest skill vs seasonal-naive {forecast_skill:+.2f}",
-        loc="left",
-        fontsize=10,
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.autofmt_xdate()
-    _fig.tight_layout()
-    _fig
-    return (forecast_skill,)
+    forecast_figure
+    return forecast_figure, forecast_skill
 
 
 @app.cell
@@ -1114,7 +1073,6 @@ def _(DT_H, cases, pd, peak):
 @app.cell
 def _(
     CASE_LOOKS,
-    COLORS,
     LEVEL_MAX,
     LEVEL_MIN,
     TANK_MAX,
@@ -1123,8 +1081,7 @@ def _(
     forecast,
     model_start,
     np,
-    plt,
-    style,
+    viz,
 ):
     _hours = np.arange(len(export_price)) * 0.25
     _legend = {
@@ -1133,22 +1090,24 @@ def _(
         "loc": "center left",
         "bbox_to_anchor": (1.01, 0.5),
     }
-    _fig, _axes = plt.subplots(4, 1, figsize=(10, 9.5), sharex=True)
+    _fig, _axes = viz.new_figure(4, 1, figsize=(10, 9.5), sharex=True)
 
     def _peak_band(ax, label=None):
-        ax.axvspan(16, 21, color="#edf2f7", zorder=0, label=label)
+        ax.axvspan(16, 21, color=viz.COLORS["excluded"], zorder=0, label=label)
 
     _ax = _axes[0]
     _ax.step(
         _hours,
         export_price,
         where="post",
-        color=COLORS["filled"],
+        color=viz.COLORS["filled"],
         lw=1.8,
         label="export price",
     )
     _peak_band(_ax, "peak price (16–21 h)")
-    style(_ax, "$/kWh").set_title("What selling a kWh earns", loc="left", fontsize=9)
+    viz.style(_ax, "$/kWh").set_title(
+        "What selling a kWh earns", loc="left", fontsize=9
+    )
     _ax.legend(**_legend)
 
     _ax = _axes[1]
@@ -1158,13 +1117,13 @@ def _(
         _hours,
         np.array(forecast.values["feed"]),
         where="post",
-        color=COLORS["truth"],
+        color=viz.COLORS["truth"],
         lw=0.9,
         ls=":",
         label="forecast inflow",
     )
     _peak_band(_ax)
-    style(_ax, "m³/h").set_title(
+    viz.style(_ax, "m³/h").set_title(
         "Feed delivered to the digester (baseline = measured inflow)",
         loc="left",
         fontsize=9,
@@ -1183,19 +1142,20 @@ def _(
             label=f"tank {_text} ({_level:.0%} full)",
         )
     _peak_band(_ax)
-    style(_ax, "m³").set_title("Feed tank level", loc="left", fontsize=9)
+    viz.style(_ax, "m³").set_title("Feed tank level", loc="left", fontsize=9)
     _ax.legend(**_legend)
 
     _ax = _axes[3]
     for _c, _look in zip(cases, CASE_LOOKS, strict=True):
         _ax.step(_hours, _c["export"], where="post", label=_c["name"], **_look)
     _peak_band(_ax)
-    style(_ax, "kW").set_title("Electricity sold by the CHP", loc="left", fontsize=9)
+    viz.style(_ax, "kW").set_title(
+        "Electricity sold by the CHP", loc="left", fontsize=9
+    )
     _ax.set_xlabel(f"hour of {model_start.date()} (plant clock, UTC)")
     _ax.set_xlim(0, 24)
     _ax.set_xticks(range(0, 25, 3))
     _ax.legend(**_legend)
-    _fig.tight_layout()
     _fig
     return
 
@@ -1298,6 +1258,7 @@ def _(
     fit,
     flag_table,
     forecast,
+    forecast_figure,
     forecast_plan_fits,
     forecast_plan_level,
     forecast_skill,
@@ -1312,6 +1273,7 @@ def _(
     outage_gas_share,
     peak,
     reg,
+    stuck_figure,
 ):
     # The tutorial's claims, checked.
     # The data: the meter reads ~15 m³/h high; the slow pool keeps gas flowing.
@@ -1341,6 +1303,13 @@ def _(
     assert feed_forecast.meta["feed"].issue_time == "2025-01-21T23:00:00+00:00"
     assert int(feed_forecast.has_flag(fs.Flag.FORECAST)["feed"].sum()) == 100
     assert forecast_skill > 0.2
+    # The figures: the meter, the lab, the stuck run filled; an interval.
+    _stuck_labels = [_t.get_text() for _t in stuck_figure.legends[0].get_texts()]
+    assert {"online meter", "lab", "biogas_cal"} <= set(_stuck_labels)
+    assert any(_label.startswith("filled") for _label in _stuck_labels)
+    assert any(
+        "q10-q90" in _t.get_text() for _t in forecast_figure.legends[0].get_texts()
+    )
     assert forecast.estimated["feed"] == 96 and measured.resampled["feed"] > 0
     assert int(peak.sum()) == 20  # 16:00-21:00 at 15 minutes
     # The cases.

@@ -674,6 +674,80 @@ class SignalFrame:
             )
         return flag_names(int(self._flags.at[ts, stream]))
 
+    def plot(
+        self,
+        streams: str | Sequence[str] | None = None,
+        *,
+        truth: Any = None,
+        shade: pd.Series | None = None,
+        shade_label: str = "shaded",
+        window: Any = None,
+        timezone: str | None = None,
+        label: str | None = None,
+        color: str | None = None,
+        ylabel: str | Mapping[str, str] | None = None,
+        title: str | None = None,
+        ax: Any = None,
+        figsize: tuple[float, float] | None = None,
+        save: Any = None,
+    ) -> Any:
+        """Draw the streams and their flags, one panel per stream.
+
+        Values a cleaner removed are ticks along the bottom, filled values green
+        dots, a forecast dashed with its quantile band, excluded periods grey and
+        other missing values orange. Needs matplotlib
+        (``pip install flex-signal[viz]``).
+
+        Args:
+            streams: One stream, several, or None for all (quantile streams are
+                drawn with their forecast).
+            truth: A reference with the same stream names, drawn underneath.
+            shade: A boolean Series: shade the times it is True, e.g.
+                ``sf.values["pump_on"] == 0``.
+            shade_label: The legend label of ``shade``.
+            window: Draw only ``(start, end)``. The legend counts what is in it.
+            timezone: Show the times in this zone (default: UTC, as stored).
+            label: The legend label of the values (default: the stream). With a
+                forecast, the forecast's label.
+            color: Their colour (with a forecast, the forecast's).
+            ylabel: The y label, or ``{stream: label}`` (default: the stream
+                and its units).
+            title: The figure's title.
+            ax: Draw into this matplotlib axes (one stream), e.g. to overlay
+                several frames: ``fig = a.plot("flow", label="a")``, then
+                ``b.plot("flow", ax=fig.axes[0], label="b")``. What is already
+                drawn keeps its scale, and the figure keeps one legend.
+            figsize: The figure's size.
+            save: ``"name"`` saves into the figure directory
+                (:func:`flexsignal.viz.configure`), True under a name made from
+                the streams, False never; None saves only with autosave on.
+
+        Returns:
+            The matplotlib figure.
+
+        Example:
+            >>> from flexsignal.testing import synthetic
+            >>> fig = synthetic.plant(periods=288).signal().plot(["flow", "pressure"])
+        """
+        from flexsignal.viz.frames import plot_frame  # noqa: PLC0415
+
+        return plot_frame(
+            self,
+            streams,
+            truth=truth,
+            shade=shade,
+            shade_label=shade_label,
+            window=window,
+            timezone=timezone,
+            label=label,
+            color=color,
+            ylabel=ylabel,
+            title=title,
+            ax=ax,
+            figsize=figsize,
+            save=save,
+        )
+
     def equals(self, other: object) -> bool:
         """Return whether two frames have identical values, flags and metadata.
 

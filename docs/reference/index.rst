@@ -15,6 +15,7 @@ touch flex-pse or Acquirium. ``lint-imports`` enforces both rules.
    steps
    eval
    handoff
+   viz
    spec
    core
    io_backends

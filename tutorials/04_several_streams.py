@@ -12,43 +12,15 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import Flag
     from flexsignal.testing import synthetic
 
-    return Flag, fs, json, mo, np, pd, plt, synthetic
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
+    return Flag, fs, json, mo, np, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -204,25 +176,26 @@ def _(fs, np, pd, run):
 
 
 @app.cell
-def _(COLORS, best_delay, lag_scan, plt, style):
-    _fig, _ax = plt.subplots(figsize=(6, 2.6))
+def _(best_delay, lag_scan, viz):
+    _fig, _ax = viz.new_figure(figsize=(6, 2.6))
     _ax.plot(
         lag_scan["delay [min]"],
         lag_scan["RMS difference"],
         "o-",
-        color=COLORS["signal"],
+        color=viz.COLORS["signal"],
     )
-    _ax.axvline(best_delay, color=COLORS["fault"], ls="--", lw=1)
+    _ax.axvline(best_delay, color=viz.COLORS["fault"], ls="--", lw=1)
     _ax.text(
         best_delay + 1,
         lag_scan["RMS difference"].max() * 0.9,
         f"{best_delay} min",
-        color=COLORS["fault"],
+        color=viz.COLORS["fault"],
         fontsize=9,
     )
-    _ax.set_xlabel("assumed delay of the reference meter [min]", color="#4a5568")
-    style(_ax, "RMS difference [m³/h]")
-    _fig.tight_layout()
+    _ax.set_xlabel(
+        "assumed delay of the reference meter [min]", color=viz.COLORS["text"]
+    )
+    viz.style(_ax, "RMS difference [m³/h]")
     _fig
     return
 
@@ -397,6 +370,36 @@ def _(mo, same_from_json, spec_text):
     return
 
 
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### What each step did
+
+    A run remembers its input, so it can draw what each step did:
+    `station.plot_steps(["flow", "pressure"])` gives one panel per stream,
+    the input in grey, the result in blue, and one colour and marker per
+    step. Values a step set to NaN are hollow markers at their value before
+    it; values it filled are solid, at their new value. Each step has one
+    legend entry, counting what it did to both streams.
+
+    The picture shows the order at work. `Mask` sets the pump-off readings
+    aside first (hollow, near 0 m³/h and 4 bar; the legend says "excluded",
+    since they are flagged `EXCLUDED`, not bad). So `Range` finds nothing
+    left to remove and has no entry.
+    `Hampel` takes the four flow spikes, the rule takes the three 3.0 bar
+    pressure readings (drawn at the bottom edge), and `Interpolate` fills
+    both, but never the excluded periods.
+    """)
+    return
+
+
+@app.cell
+def _(station):
+    station_steps_figure = station.plot_steps(["flow", "pressure"])
+    station_steps_figure
+    return (station_steps_figure,)
+
+
 @app.cell
 def _(Flag, fs, mo, pd, station):
     _best = station.signal
@@ -440,62 +443,42 @@ def _(Flag, fs, mo, pd, station):
 
 
 @app.cell
-def _(COLORS, Flag, case, plt, report, station, style):
+def _(Flag, report, station, viz):
     _sf = station.signal
-    _fig, _axes = plt.subplots(2, 1, figsize=(9, 4.4), sharex=False)
-    _ax = _axes[0]
-    _off = case.observed["pump_on"] == 0
-    _ax.fill_between(
-        case.observed.index,
-        0,
-        1,
-        where=_off,
-        transform=_ax.get_xaxis_transform(),
-        color=COLORS["excluded"],
-        label="pump off (excluded)",
-    )
-    _ax.plot(_sf.values["best_flow"], color=COLORS["signal"], lw=0.8, label="best_flow")
+    _fig, _axes = viz.new_figure(2, 1, figsize=(9, 5.2))
+    # Your own layer first: the points that came from the reference meter...
     _ref = _sf.values["reference_flow"].dropna()
-    _ax.plot(
-        _ref.index,
+    _axes[0].plot(
+        viz.wall_clock(_ref.index),
         _ref,
         ".",
         ms=3,
-        color=COLORS["filled"],
+        color=viz.COLORS["forecast"],
+        zorder=3,
         label="from the reference meter",
     )
-    style(_ax, "flow [m³/h]").set_title(
-        "Cleaned, combined flow for the week", loc="left", fontsize=10
+    # ...then each SignalFrame draws itself into its panel: EXCLUDED
+    # (pump-off) periods grey, values Interpolate filled as green dots. The
+    # figure keeps one legend for both panels.
+    _sf.plot(
+        "best_flow",
+        ax=_axes[0],
+        label="5-minute values",
+        ylabel="best_flow [m³/h]",
+        title="Cleaned, combined flow for the week",
     )
-    _ax.legend(
-        frameon=False, ncol=3, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.08)
+    # Each hour that includes an excluded value is flagged EXCLUDED too.
+    report.plot(
+        "best_flow",
+        ax=_axes[1],
+        label="hourly mean",
+        ylabel="best_flow [m³/h]",
+        title="The hourly report, 7-8 January",
     )
-    _ax = _axes[1]
-    _ax.fill_between(
-        report.index,
-        0,
-        1,
-        where=report.has_flag(Flag.EXCLUDED)["best_flow"],
-        transform=_ax.get_xaxis_transform(),
-        step="post",
-        color=COLORS["fault"],
-        alpha=0.2,
-        label="hour includes excluded values",
-    )
-    _ax.step(
-        report.index,
-        report.values["best_flow"],
-        where="post",
-        color=COLORS["signal"],
-        lw=1,
-    )
-    style(_ax, "hourly mean").set_title(
-        "The hourly report, 7-8 January", loc="left", fontsize=10
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="lower right")
-    _fig.tight_layout()
-    _fig
-    return
+    pump_off_hours = int(report.has_flag(Flag.EXCLUDED)["best_flow"].sum())
+    report_figure = _fig
+    report_figure
+    return pump_off_hours, report_figure
 
 
 @app.cell
@@ -505,9 +488,13 @@ def _(
     best_delay,
     joined,
     mask_comparison,
+    pump_off_hours,
     reference,
     rule_comparison,
+    report_figure,
     same_from_json,
+    station,
+    station_steps_figure,
 ):
     # These checks run when CI runs the tutorial as a script.
     assert joined.has_flag(Flag.NO_SAMPLE)["reference_flow"].sum() > 0
@@ -519,6 +506,20 @@ def _(
     assert rule_comparison.loc["rule, then clean flow", "good pressure removed"] > 0
     assert rule_comparison.loc["clean flow, then rule"].tolist() == [3, 0]
     assert same_from_json
+    assert pump_off_hours > 0  # the report shows which hours had the pump off
+    # The figures show what the flags say.
+    _legend = [t.get_text() for t in station_steps_figure.legends[0].get_texts()]
+    _counts = station.signal.flag_counts()
+
+    def _both(flag):
+        return sum(_counts[_s]["flags"].get(flag, 0) for _s in ("flow", "pressure"))
+
+    assert f"3. mask: {_both('EXCLUDED')} excluded" in _legend
+    assert f"5. hampel: {_both('OUTLIER')} removed" in _legend
+    assert not any(_label.startswith("4. range") for _label in _legend)  # masked first
+    _report_legend = [t.get_text() for t in report_figure.legends[0].get_texts()]
+    assert _report_legend[:2] == ["from the reference meter", "excluded"]
+    assert "hourly mean" in _report_legend
     return
 
 

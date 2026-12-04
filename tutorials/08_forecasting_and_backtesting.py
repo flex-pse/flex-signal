@@ -12,52 +12,29 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
     import pyomo.environ as pyo
     from flexops import build_model
 
     import flexsignal as fs
-    from flexsignal import handoff
+    from flexsignal import handoff, viz
     from flexsignal.integrations import flexpse as fsp
     from flexsignal.testing import synthetic
 
-    return build_model, copy, fs, fsp, handoff, mo, np, pd, plt, pyo, synthetic
+    return build_model, copy, fs, fsp, handoff, mo, np, pd, pyo, synthetic, viz
 
 
 @app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
+def _(viz):
+    # One colour per method, from the palette every flex-signal figure uses.
     METHOD_COLORS = {
-        "forecast_persistence": "#805ad5",
-        "forecast_seasonal_naive": COLORS["fault"],
-        "forecast_structural": COLORS["signal"],
-        "forecast_regression": COLORS["filled"],
+        "forecast_persistence": viz.COLORS["forecast"],
+        "forecast_seasonal_naive": viz.COLORS["fault"],
+        "forecast_structural": viz.COLORS["signal"],
+        "forecast_regression": viz.COLORS["filled"],
     }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, METHOD_COLORS, style
+    return (METHOD_COLORS,)
 
 
 @app.cell(hide_code=True)
@@ -227,42 +204,40 @@ def _(METHODS, mo):
 
 
 @app.cell
-def _(COLORS, METHOD_COLORS, fs, last_day, np, plt, shown, style, truth):
-    _fig, _ax = plt.subplots(figsize=(9, 3.4))
-    _history = truth.loc["2025-01-23":"2025-01-26 00:00"]
-    _ax.plot(_history.index, _history, color=COLORS["truth"], lw=1.2, label="true flow")
+def _(METHOD_COLORS, fs, last_day, np, shown, truth):
     errors = {}
     for _kind, _sf in last_day.items():
         _rows = _sf.has_flag(fs.Flag.FORECAST)["flow"]
         _pred = _sf.values["flow"][_rows]
-        _actual = truth.reindex(_pred.index)
-        errors[_kind] = float(np.sqrt(np.mean((_pred - _actual) ** 2)))
-        if _kind == shown.value:
-            _ax.fill_between(
-                _pred.index,
-                _sf.values["flow__q10"][_rows],
-                _sf.values["flow__q90"][_rows],
-                color=METHOD_COLORS[_kind],
-                alpha=0.15,
-                lw=0,
-                label="80% interval",
-            )
-        _ax.plot(
-            _pred.index,
-            _pred,
-            color=METHOD_COLORS[_kind],
-            lw=1.6 if _kind == shown.value else 1.0,
-            label=f"{_kind.removeprefix('forecast_')} (RMSE {errors[_kind]:.2f})",
+        errors[_kind] = float(
+            np.sqrt(np.mean((_pred - truth.reindex(_pred.index)) ** 2))
         )
-    # The forecast day's hours, stamped at their ends: 01:00 to midnight.
-    _truth_day = truth.loc["2025-01-26 01:00":"2025-01-27 00:00"]
-    _ax.plot(_truth_day.index, _truth_day, color=COLORS["truth"], lw=1.2, ls="--")
-    _ax.axvline(_truth_day.index[0], color="#a0aec0", lw=0.8)
-    style(_ax, "flow [m³/h]").set_title(
-        "Forecasting the last day of the data", loc="left", fontsize=10
+
+    def _part(sf, forecast):
+        """The forecast rows of a frame (forecast=True), or the rows before them."""
+        _rows = sf.has_flag(fs.Flag.FORECAST)["flow"] == forecast
+        return sf.evolve(values=sf.values[_rows], flags=sf.flags[_rows])
+
+    # Three days of the cleaned hourly data, drawn once, against the true flow.
+    _window = ("2025-01-23", "2025-01-27")
+    _fig = _part(last_day[shown.value].select(["flow"]), False).plot(
+        "flow",
+        truth=truth,
+        window=_window,
+        title="The last day, forecast by each method",
+        figsize=(9, 3.4),
     )
-    _ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper left")
-    _fig.tight_layout()
+    # Each forecast (dashed) into the same axes; only the chosen method keeps
+    # its quantile streams, so only its interval is shaded.
+    for _kind, _sf in last_day.items():
+        _streams = list(_sf.columns) if _kind == shown.value else ["flow"]
+        _part(_sf.select(_streams), True).plot(
+            "flow",
+            ax=_fig.axes[0],
+            window=_window,
+            label=f"{_kind.removeprefix('forecast_')}: rmse {errors[_kind]:.2f}",
+            color=METHOD_COLORS[_kind],
+        )
     _fig
     return (errors,)
 
@@ -270,6 +245,8 @@ def _(COLORS, METHOD_COLORS, fs, last_day, np, plt, shown, style, truth):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    Each forecast is dashed, starting at the dotted issue line, over the
+    true flow (the wide pale line); the legend gives its RMSE against it.
     Persistence is far off by the afternoon, and seasonal-naive repeats
     yesterday's noise and misses the weekly drift. Both models follow the
     cycles almost exactly, with intervals too narrow to see (pick one above).
@@ -315,29 +292,16 @@ def _(METHODS, fs, pipe, raw):
 
 
 @app.cell
-def _(COLORS, METHOD_COLORS, plt, scores, style, truth):
-    _fig, _ax = plt.subplots(figsize=(9, 3.2))
-    _span = truth.loc["2025-01-21":"2025-01-26"]
-    _ax.plot(_span.index, _span, color=COLORS["truth"], lw=1.2, label="true flow")
-    _forecasts = scores.forecasts
-    for _kind in ("forecast_seasonal_naive", "forecast_structural"):
-        for _fold, _rows in _forecasts[_forecasts["method"] == _kind].groupby("fold"):
-            _ax.plot(
-                _rows["time"],
-                _rows["forecast"],
-                color=METHOD_COLORS[_kind],
-                lw=1.1,
-                label=_kind.removeprefix("forecast_") if _fold == 0 else None,
-            )
-    for _issue in _forecasts["issue_time"].unique():
-        _ax.axvline(_issue, color="#cbd5e0", lw=0.8)
-    style(_ax, "flow [m³/h]").set_title(
-        "Five backtest folds, each issued at a grey line", loc="left", fontsize=10
+def _(METHOD_COLORS, scores):
+    # Every fold, each issued at a dotted line; the legend gives each method's
+    # mean RMSE and its skill against seasonal-naive.
+    scores.plot(
+        methods=["forecast_seasonal_naive", "forecast_structural"],
+        colors=METHOD_COLORS,
+        ylabel="flow [m³/h]",
+        title="Five past days, forecast a day ahead",
+        legend_loc="right",
     )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left", ncol=3)
-    _fig.tight_layout()
-    _fig
-    return
 
 
 @app.cell(hide_code=True)
@@ -424,7 +388,7 @@ def _(build_model, copy, forecast, fsp, handoff, pyo):
 
 
 @app.cell
-def _(COLORS, forecast, fs, model, np, plt, pyo, style, truth, values):
+def _(forecast, fs, model, np, pyo, truth, values, viz):
     pump_flow = np.array(
         [pyo.value(model.site.pump.flow_in[t]) for t in model.site.pump.flow_in]
     )
@@ -434,12 +398,8 @@ def _(COLORS, forecast, fs, model, np, plt, pyo, style, truth, values):
     _mean = forecast.values["flow"][_ahead]
     _low = forecast.values["flow__q10"][_ahead] - _mean
     _high = forecast.values["flow__q90"][_ahead] - _mean
-    _fig, (_ax, _bx) = plt.subplots(
-        2,
-        1,
-        figsize=(9, 4.2),
-        sharex=True,
-        gridspec_kw={"height_ratios": [3, 1.4]},
+    _fig, (_ax, _bx) = viz.new_figure(
+        2, 1, figsize=(9, 4.2), sharex=True, height_ratios=[3, 1.4]
     )
     # The forecast's rows are stamped at the end of each hour, so each value is
     # drawn over the hour that ends at its stamp (where="pre").
@@ -447,19 +407,19 @@ def _(COLORS, forecast, fs, model, np, plt, pyo, style, truth, values):
         _times,
         pump_flow,
         where="pre",
-        color=COLORS["signal"],
+        color=viz.COLORS["signal"],
         lw=1.4,
         label="pump flow fixed in the model",
     )
     _ax.plot(
         _times,
         truth.reindex(_times),
-        color=COLORS["truth"],
+        color=viz.COLORS["truth"],
         lw=1.2,
         ls="--",
         label="what will happen",
     )
-    style(_ax, "flow [m³/h]").set_title(
+    viz.style(_ax, "flow [m³/h]").set_title(
         f"Tomorrow in the model: {values.estimated['flow']} hours rest on the forecast",
         loc="left",
         fontsize=10,
@@ -472,23 +432,22 @@ def _(COLORS, forecast, fs, model, np, plt, pyo, style, truth, values):
         _low,
         _high,
         step="pre",
-        color=COLORS["signal"],
+        color=viz.COLORS["signal"],
         alpha=0.2,
         lw=0,
         label=f"80% interval (±{float(_high.mean()):.1f} m³/h)",
     )
-    _bx.axhline(0, color=COLORS["signal"], lw=1)
+    _bx.axhline(0, color=viz.COLORS["signal"], lw=1)
     _bx.plot(
         _times,
         truth.reindex(_times).to_numpy() - _mean.to_numpy(),
-        color=COLORS["truth"],
+        color=viz.COLORS["truth"],
         lw=1.2,
         ls="--",
         label="what will happen",
     )
-    style(_bx, "vs forecast [m³/h]")
+    viz.style(_bx, "vs forecast [m³/h]")
     _bx.legend(frameon=False, fontsize=8, loc="upper left", ncol=2)
-    _fig.tight_layout()
     _fig
     return pump_flow, tomorrow_error
 

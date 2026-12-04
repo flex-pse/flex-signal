@@ -7,6 +7,29 @@ is described in [Stability and deprecation](https://flex-pse.github.io/flex-sign
 
 ## [Unreleased]
 
+### Added
+
+- **Plot methods: every object draws what was done to the data** (extra `[viz]`: matplotlib, imported only when a
+  figure is drawn). Each returns a matplotlib figure, which a notebook shows as is. All of them share one layout: a
+  panel per stream, a colour and marker for each step, and one legend.
+  - `SyntheticCase.plot_steps()`: every `with_*` call, now recorded in `case.steps`, drawn on the fault-free and
+    observed data. Error codes far off the scale are drawn at the panel's edge. `case.plot_detection(result)`
+    scores a cleaner's flags against the injected faults (caught, false alarms, missed).
+  - `Pipeline.plot_steps(data)`, `FittedPipeline.plot_steps(data)` and `RunResult.plot_steps()`: what each step
+    removed (hollow markers at the value before), filled or changed (solid markers at the new value), labelled
+    `"3. stuck: 36 removed"`. A step that rewrote most of a stream, such as a calibration or a resample, is drawn as
+    its output line.
+  - `SignalFrame.plot()`: streams with their flags (removed, filled, excluded, still missing, forecast with its
+    quantile band). Frames overlay into one axes with `ax=` and `label=`, under one legend.
+  - `BacktestResult.plot()`: every fold's forecasts against what happened, each method's RMSE and skill in the
+    legend, optionally with an error panel. `GridValues.plot()`: `to_grid` values as the model's time steps.
+  - `save="name"` saves into one directory, set by `viz.configure(directory, formats=, dpi=)`, the
+    `FLEXSIGNAL_FIGURE_DIR` environment variable, or `./figures`. `viz.configure(autosave=True)` saves every figure
+    under a name made from what it shows.
+  - `viz.COLORS`, `viz.style`, `viz.new_figure`, `viz.time_axis` and `viz.wall_clock` give figures you draw
+    yourself the same look.
+- **`FittedPipeline.trace(data)`**: `transform`, keeping the frame after every step.
+
 ## [0.1.0] - unreleased
 
 The first release. Pipelines select, clean, calibrate, impute and forecast plant timeseries data, from Python or

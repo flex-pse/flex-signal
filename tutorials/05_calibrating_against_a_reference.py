@@ -12,43 +12,15 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import Flag, evaluate_condition
     from flexsignal.testing import synthetic
 
-    return Flag, evaluate_condition, fs, json, mo, np, pd, plt, synthetic
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
+    return Flag, evaluate_condition, fs, json, mo, np, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -93,13 +65,13 @@ def _(np, synthetic):
 
 
 @app.cell
-def _(COLORS, case, plt, raw, style, true_a):
+def _(case, raw, true_a, viz):
     _day = slice("2025-01-12", "2025-01-13")
     _obs = raw.values.loc[_day]
-    _fig, _ax = plt.subplots(figsize=(9, 3.2))
+    _fig, _ax = viz.new_figure(figsize=(9, 3.2))
     for _name, _color, _label in (
-        ("C", COLORS["fault"], "C open"),
-        ("D", COLORS["truth"], "D running"),
+        ("C", viz.COLORS["fault"], "C open"),
+        ("D", viz.COLORS["truth"], "D running"),
     ):
         _ax.fill_between(
             _obs.index,
@@ -111,16 +83,17 @@ def _(COLORS, case, plt, raw, style, true_a):
             alpha=0.15,
             label=_label,
         )
-    _ax.plot(true_a.loc[_day], color=COLORS["truth"], lw=2, label="true flow")
-    _ax.plot(_obs["A"], color=COLORS["signal"], lw=0.8, label="A")
+    _ax.plot(true_a.loc[_day], color=viz.COLORS["truth"], lw=2, label="true flow")
+    _ax.plot(_obs["A"], color=viz.COLORS["signal"], lw=0.8, label="A")
     _bad = case.any_fault("B").loc[_day]
-    _ax.plot(_obs["B"][~_bad], ".", ms=4, color=COLORS["filled"], label="B, good")
-    _ax.plot(_obs["B"][_bad], "x", ms=4, color=COLORS["fault"], label="B, wrong")
-    style(_ax, "flow [m³/h]").set_title("Two days of A and B", loc="left", fontsize=10)
+    _ax.plot(_obs["B"][~_bad], ".", ms=4, color=viz.COLORS["filled"], label="B, good")
+    _ax.plot(_obs["B"][_bad], "x", ms=4, color=viz.COLORS["fault"], label="B, wrong")
+    viz.style(_ax, "flow [m³/h]").set_title(
+        "Two days of A and B", loc="left", fontsize=10
+    )
     _ax.legend(
         frameon=False, ncol=6, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.08)
     )
-    _fig.tight_layout()
     _fig
     return
 
@@ -256,38 +229,43 @@ def _(fit_when_choice, fit_when_table, mo, raw_error):
 
 
 @app.cell
-def _(COLORS, fit_when_choice, fit_when_outputs, plt, raw, rmse, style, true_a):
+def _(fit_when_choice, fit_when_outputs, raw, rmse, true_a, viz):
     _day = slice("2025-01-12", "2025-01-13")
-    _fig, _axes = plt.subplots(2, 2, figsize=(10, 5.2), sharex=True, sharey=True)
+    _fig, _axes = viz.new_figure(2, 2, figsize=(10, 5.4), sharex=True, sharey=True)
     for _ax, (_label, (_clean, _used)) in zip(
         _axes.flat, fit_when_outputs.items(), strict=True
     ):
         _b = raw.values["B"].loc[_day]
         _in_fit = _used.loc[_day]
-        _ax.plot(true_a.loc[_day], color=COLORS["truth"], lw=2.5, label="true flow")
+        _ax.plot(true_a.loc[_day], color=viz.COLORS["truth"], lw=2.5, label="true flow")
         _ax.plot(
             raw.values["A"].loc[_day],
-            color=COLORS["signal"],
+            color=viz.COLORS["signal"],
             lw=0.6,
             alpha=0.5,
             label="raw A",
         )
-        _ax.plot(_clean.loc[_day], color=COLORS["filled"], lw=1, label="A_clean")
-        _ax.plot(_b[_in_fit], ".", ms=4, color=COLORS["filled"], label="B, fitted on")
-        _ax.plot(_b[~_in_fit], "x", ms=4, color=COLORS["fault"], label="B, left out")
+        _ax.plot(_clean.loc[_day], color=viz.COLORS["filled"], lw=1, label="A_clean")
+        _ax.plot(
+            _b[_in_fit], ".", ms=4, color=viz.COLORS["filled"], label="B, fitted on"
+        )
+        _ax.plot(
+            _b[~_in_fit], "x", ms=4, color=viz.COLORS["fault"], label="B, left out"
+        )
         _chosen = _label == fit_when_choice.value
-        style(_ax).set_title(
+        _ax.set_title(
             f"{_label}\nerror over the fortnight {rmse(_clean):.1f} m³/h",
             loc="left",
             fontsize=9,
             fontweight="bold" if _chosen else "normal",
         )
     for _ax in _axes[:, 0]:
-        _ax.set_ylabel("flow [m³/h]", color="#4a5568")
+        viz.style(_ax, "flow [m³/h]")
     _fig.autofmt_xdate()
-    _fig.tight_layout(rect=(0, 0, 1, 0.94))
     _handles, _labels = _axes[0, 0].get_legend_handles_labels()
-    _fig.legend(_handles, _labels, frameon=False, ncol=5, fontsize=8, loc="upper left")
+    _fig.legend(
+        _handles, _labels, frameon=False, ncol=5, fontsize=8, loc="outside upper left"
+    )
     _fig
     return
 
@@ -414,28 +392,25 @@ def _(TRUSTED, fs, np, pd, synthetic):
 
 @app.cell
 def _(
-    COLORS,
     drift_results,
     drift_table,
     drift_truth,
     mo,
-    plt,
-    style,
+    viz,
     window_choice,
 ):
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
+    _fig, _ax = viz.new_figure(figsize=(9, 2.8))
     for _key, _color, _label in (
-        ("static", COLORS["fault"], "static"),
-        (window_choice.value, COLORS["signal"], f"rolling {window_choice.value}"),
+        ("static", viz.COLORS["fault"], "static"),
+        (window_choice.value, viz.COLORS["signal"], f"rolling {window_choice.value}"),
     ):
         _error = (drift_results[_key] - drift_truth).resample("6h").mean()
         _ax.plot(_error, color=_color, lw=1.4, label=_label)
-    _ax.axhline(0, color=COLORS["truth"], lw=1)
-    style(_ax, "error [m³/h], 6-hour mean").set_title(
+    _ax.axhline(0, color=viz.COLORS["truth"], lw=1)
+    viz.style(_ax, "error [m³/h], 6-hour mean").set_title(
         "Corrected A minus the true flow", loc="left", fontsize=10
     )
     _ax.legend(frameon=False, fontsize=8)
-    _fig.tight_layout()
     # Display only (marimo): show the plot beside the table.
     mo.hstack([_fig, drift_table], widths=[3, 1])
     return
@@ -521,6 +496,28 @@ def _(final, final_error, gappy, mo, result, spec_text):
         ]
     )
     return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    A run draws what each of its steps did. `A_clean` is a new stream, so the
+    calibration wrote all of it and is drawn as its own line; the imputer's
+    fills are the markers in the two dropouts:
+    """)
+    return
+
+
+@app.cell
+def _(gappy, result):
+    # The same two days as the first figure, against the true flow.
+    result.plot_steps(
+        "A_clean",
+        truth=gappy.underlying["A"],
+        window=("2025-01-12", "2025-01-13 23:55"),
+        title="The whole recipe: what each step did to A_clean",
+        figsize=(10, 3.2),
+    )
 
 
 @app.cell

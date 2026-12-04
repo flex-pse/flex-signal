@@ -12,11 +12,10 @@ def _():
     import warnings
 
     import marimo as mo
-    import matplotlib.dates as mdates
-    import matplotlib.pyplot as plt
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import FLAG_DESCRIPTIONS, QUALITY_FLAGS, Flag, flag_names
     from flexsignal.testing import synthetic
 
@@ -26,41 +25,12 @@ def _():
         QUALITY_FLAGS,
         flag_names,
         fs,
-        mdates,
         mo,
         pd,
-        plt,
         synthetic,
+        viz,
         warnings,
     )
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
 
 
 @app.cell(hide_code=True)
@@ -75,7 +45,7 @@ def _(mo):
     |---|---|---|
     | **1** | **A first look** (this one) | `SignalFrame`, units, time zones and timestamps, quality flags, and the synthetic test data |
     | 2 | Cleaning one stream | Each cleaning step, how to tune it, and why order matters |
-    | 3 | Pipelines and specs | Saving a cleaning recipe as JSON, fitting steps, provenance |
+    | 3 | Pipelines and specs | Saving a cleaning recipe as JSON, fitting steps, provenance, and plotting what each step did (`plot_steps`) |
     | 4 | Several streams | Aligning sources, masking operating periods, conditional rules |
 
     Later tutorials cover calibration, model-based imputation, flex-pse
@@ -139,40 +109,6 @@ def _(df, mo):
     UTC (`{df["timestamp"].dtype}`), and each sensor is a float column. NaN
     means "no reading".
     """)
-    return
-
-
-@app.cell
-def _(df, mo):
-    # Notebook control (marimo): moving it reruns every cell that uses it.
-    stream_picker = mo.ui.dropdown(
-        options=[c for c in df.columns if c != "timestamp"],
-        value="flow",
-        label="Stream to plot",
-    )
-    stream_picker
-    return (stream_picker,)
-
-
-@app.cell
-def _(COLORS, df, plt, stream_picker, style):
-    _name = stream_picker.value
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.fill_between(
-        df["timestamp"],
-        0,
-        1,
-        where=df["pump_on"] == 0,
-        transform=_ax.get_xaxis_transform(),
-        color=COLORS["excluded"],
-        label="pump off",
-    )
-    _ax.plot(df["timestamp"], df[_name], color=COLORS["signal"], lw=0.8)
-    style(_ax, _name)
-    _ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0.75, 1.0))
-    _ax.set_title(f"One week of {_name}", loc="left", fontsize=10)
-    _fig.tight_layout()
-    _fig
     return
 
 
@@ -246,6 +182,45 @@ def _(mo, sf):
         ]
     )
     return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Plotting a SignalFrame
+
+    `sf.plot()` draws every stream, one panel each; `sf.plot("flow")` draws
+    one. Values a cleaning step removed show as ticks along the bottom,
+    filled values as green dots, and values that are missing as an orange
+    band (try `reference_flow`). `shade=` shades the times a condition
+    holds, here when the pump was off. Every flex-signal figure is a plain
+    matplotlib figure, so you can add to it, and `ax=` draws into an axes
+    you made with `viz.new_figure`.
+    """)
+    return
+
+
+@app.cell
+def _(mo, sf):
+    # Notebook control (marimo): moving it reruns every cell that uses it.
+    stream_picker = mo.ui.dropdown(
+        options=sf.columns, value="flow", label="Stream to plot"
+    )
+    stream_picker
+    return (stream_picker,)
+
+
+@app.cell
+def _(sf, stream_picker):
+    week_figure = sf.plot(
+        stream_picker.value,
+        shade=sf.values["pump_on"] == 0,
+        shade_label="pump off",
+        title=f"One week of {stream_picker.value}",
+        figsize=(9, 2.8),
+    )
+    week_figure
+    return (week_figure,)
 
 
 @app.cell(hide_code=True)
@@ -451,6 +426,7 @@ def _(case, pd):
         .with_stuck("flow", length=36)  # a sensor frozen for 3 hours
         .with_spikes("flow", count=6, size=40)  # isolated one-sample spikes
         .with_gaps("flow", count=4, length=2)  # 10-minute dropouts
+        .with_gaps("flow", count=1, length=12)  # one long, 1-hour dropout
     )
     fault_kinds = ["out_of_range", "stuck", "spike", "gap"]
     pd.DataFrame(
@@ -464,58 +440,71 @@ def _(case, pd):
     return fault_kinds, faulty
 
 
-@app.cell
-def _(COLORS, fault_kinds, faulty, mdates, pd, plt, style):
-    _fig, _axes = plt.subplots(1, 4, figsize=(11, 3.0), sharey=True)
-    _observed, _clean = faulty.observed["flow"], faulty.clean["flow"]
-    for _ax, _kind in zip(_axes, fault_kinds, strict=True):
-        _mask = faulty.fault_mask(_kind, "flow")
-        _first = _mask[_mask].index[0]
-        _span = slice(_first - pd.Timedelta("2h"), _first + pd.Timedelta("4h"))
-        _ax.plot(_clean[_span], color=COLORS["truth"], lw=2.5, label="fault-free")
-        _ax.plot(_observed[_span], color=COLORS["signal"], lw=0.9, label="observed")
-        if _kind == "gap":
-            _ax.fill_between(
-                _mask[_span].index,
-                0,
-                1,
-                where=_mask[_span],
-                transform=_ax.get_xaxis_transform(),
-                color=COLORS["fault"],
-                alpha=0.25,
-                step="mid",
-            )
-        else:
-            # -999 is far off the scale, so draw it at the bottom edge.
-            _hits = _observed[_span][_mask[_span]].clip(lower=45)
-            _ax.plot(
-                _hits.index, _hits, "o", ms=4, color=COLORS["fault"], label="fault"
-            )
-        _ax.set_ylim(40, 170)
-        _ax.set_title(_kind.replace("_", " "), loc="left", fontsize=10)
-        _ax.xaxis.set_major_locator(mdates.HourLocator(interval=2))
-        _ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
-        style(_ax, "flow [m³/h]" if _kind == "out_of_range" else None)
-    _fig.legend(
-        *_axes[0].get_legend_handles_labels(),
-        frameon=False,
-        ncol=3,
-        loc="upper right",
-        fontsize=9,
-    )
-    _fig.suptitle(
-        "Each fault, zoomed in (UTC; -999 codes drawn at the bottom edge)",
-        x=0.01,
-        ha="left",
-        fontsize=10,
-    )
-    _fig.tight_layout()
-    _fig
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The case also records each call in `faulty.steps`, and
+    **`faulty.plot_steps()`** draws them: one panel per stream a call changed,
+    the fault-free data in thick grey, the observed data in blue, and one
+    colour and marker per `with_*` call at the samples it changed. A sample a
+    call removed (a gap) is a hollow marker on its fault-free value, and the
+    -999 error codes, far off the scale, sit on the bottom edge.
+    """)
     return
 
 
 @app.cell
-def _(case, caught, faulty, fs, hourly, own, sf):
+def _(faulty):
+    steps_figure = faulty.plot_steps()
+    steps_figure
+    return (steps_figure,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    A week is too long to see a 5-minute fault. `window=(start, end)` zooms
+    in; pick a fault to see its first occurrence up close. Only the calls
+    that changed something in the window are in the legend.
+    """)
+    return
+
+
+@app.cell
+def _(fault_kinds, mo):
+    # Notebook control (marimo): moving it reruns every cell that uses it.
+    zoom_picker = mo.ui.dropdown(options=fault_kinds, value="stuck", label="Fault")
+    zoom_picker
+    return (zoom_picker,)
+
+
+@app.cell
+def _(faulty, pd, zoom_picker):
+    _mask = faulty.fault_mask(zoom_picker.value, "flow")
+    _first = _mask[_mask].index[0]
+    zoom_figure = faulty.plot_steps(
+        window=(_first - pd.Timedelta("2h"), _first + pd.Timedelta("4h")),
+        title=f"The first {zoom_picker.value.replace('_', ' ')} fault, up close (UTC)",
+        figsize=(9, 3),
+    )
+    zoom_figure
+    return (zoom_figure,)
+
+
+@app.cell
+def _(
+    case,
+    caught,
+    faulty,
+    fs,
+    hourly,
+    own,
+    sf,
+    steps_figure,
+    stream_picker,
+    week_figure,
+    zoom_figure,
+):
     # These checks run when CI runs the tutorial as a script.
     assert case.signal().equals(sf)  # the shortcut builds the same frame
     assert sf.meta["flow"].timestamp is None  # unset means "end"
@@ -528,7 +517,16 @@ def _(case, caught, faulty, fs, hourly, own, sf):
         "MISSING": sf.values["reference_flow"].isna().sum()
     }
     assert own.flag_counts()["flow"]["flags"] == {"MISSING": 1}
-    assert int(faulty.fault_mask("gap", "flow").sum()) == 8
+    assert int(faulty.fault_mask("gap", "flow").sum()) == 4 * 2 + 12
+    _title = week_figure.axes[0].get_title(loc="left")
+    assert _title == f"One week of {stream_picker.value}"
+    # One recorded step per with_* call, one legend entry each.
+    assert [step.call for step in faulty.steps][-1] == (
+        "with_gaps('flow', count=1, length=12)"
+    )
+    _legend = [t.get_text() for t in steps_figure.legends[0].get_texts()]
+    assert _legend == ["fault-free", "observed"] + [s.call for s in faulty.steps]
+    assert len(zoom_figure.legends[0].get_texts()) < len(_legend)  # in view only
     return
 
 

@@ -15,12 +15,12 @@ def _():
     # controls. Lines marked "Display only" are not flex-signal; in your own
     # script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
     from sklearn.linear_model import LinearRegression
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.eval import benchmark_imputers, summarize
     from flexsignal.testing import synthetic
 
@@ -33,40 +33,12 @@ def _():
         mo,
         np,
         pd,
-        plt,
         summarize,
         synthetic,
         sys,
         tempfile,
+        viz,
     )
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
 
 
 @app.cell(hide_code=True)
@@ -175,34 +147,28 @@ def _(fs, pd, raw, spikes):
 
 
 @app.cell
-def _(COLORS, fs, pd, plt, raw, spikes, style):
-    _out = fs.run(fs.Pipeline([fs.clean.PlantDespike("flow")]).spec, raw).signal
-    _rejected = _out.has_flag(fs.Flag.OUTLIER)["flow"]
-    _day = slice(raw.index[0], raw.index[0] + pd.Timedelta("3D"))
-    _flow = raw.values["flow"][_day]
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.plot(_flow.index, _flow, color=COLORS["truth"], lw=0.8, label="raw flow")
-    _hit = _rejected[_day] & spikes[_day]
-    _ax.scatter(
-        _flow.index[_hit],
-        _flow[_hit],
-        color=COLORS["fault"],
-        s=18,
-        zorder=3,
-        label="rejected by PlantDespike",
+def _(case, fs, raw):
+    _out = fs.run(fs.Pipeline([fs.clean.PlantDespike("flow")]).spec, raw)
+    # The case knows the faults it injected, so it scores the flags itself:
+    # each injected spike caught or missed, and each other flag a false alarm.
+    # (The stuck stretch isn't PlantDespike's job, so only spikes are scored.)
+    despike_figure = case.plot_detection(
+        _out,
+        "flow",
+        flag=fs.Flag.OUTLIER,
+        kinds=["spike"],
     )
-    style(_ax, "flow [m³/h]").set_title(
-        "Three days: every injected spike rejected", loc="left", fontsize=10
-    )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.tight_layout()
-    _fig
-    return
+    despike_figure
+    return (despike_figure,)
 
 
 @app.cell(hide_code=True)
 def _(cleaning, mo):
     mo.md(f"""
+    `case.plot_detection` draws the observed flow with each of PlantDespike's
+    flags scored: a green dot is a spike it caught, an orange cross a false
+    alarm and a hollow orange square a spike it missed. The title counts them.
+
     Both catch all {cleaning.iloc[0, 0]} spikes; ours raises
     {cleaning.iloc[0, 1]} false alarms to Hampel's {cleaning.iloc[1, 1]}. That
     is the point of scoring it: a method of your own goes through the same
@@ -312,21 +278,28 @@ def _(benchmark_imputers, fs, raw, summarize):
 
 
 @app.cell
-def _(COLORS, np, plt, rmse, style):
-    _colors = [COLORS["filled"], "#805ad5", COLORS["truth"], COLORS["signal"]]
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _width = 0.2
-    _x = np.arange(len(rmse.columns))
-    for _i, (_name, _row) in enumerate(rmse.iterrows()):
-        _ax.bar(_x + (_i - 1.5) * _width, _row, _width, color=_colors[_i], label=_name)
-    _ax.set_xticks(_x, [f"{g} gaps" for g in rmse.columns])
-    style(_ax, "RMSE [m³/h]").set_title(
+def _(rmse, viz):
+    # A benchmark table has no plot method of its own: pandas draws it, on a
+    # figure with the shared look. One bar per imputer, grouped by gap length.
+    benchmark_figure, _ax = viz.new_figure(figsize=(9, 2.8))
+    rmse.T.plot.bar(
+        ax=_ax,
+        rot=0,
+        width=0.8,
+        color=[
+            viz.COLORS["filled"],
+            viz.COLORS["forecast"],
+            viz.COLORS["truth"],
+            viz.COLORS["signal"],
+        ],
+    )
+    viz.style(_ax, "RMSE [m³/h]").set_title(
         "Hidden values filled back: lower is better", loc="left", fontsize=10
     )
-    _ax.legend(frameon=False, fontsize=8, loc="upper left")
-    _fig.tight_layout()
-    _fig
-    return
+    _ax.set_xlabel("length of the hidden gaps", color=viz.COLORS["text"])
+    _ax.legend(frameon=False, fontsize=8)
+    benchmark_figure
+    return (benchmark_figure,)
 
 
 @app.cell(hide_code=True)
@@ -519,8 +492,19 @@ def _(mo):
 
 
 @app.cell
-def _(cleaning, loaded, refusals, reloaded_matches, rmse, same):
+def _(
+    benchmark_figure,
+    cleaning,
+    despike_figure,
+    loaded,
+    refusals,
+    reloaded_matches,
+    rmse,
+    same,
+):
     # The tutorial's claims, checked.
+    assert "0 missed" in despike_figure.axes[0].get_title(loc="left")
+    assert len(benchmark_figure.axes[0].patches) == rmse.size
     assert cleaning.loc["PlantDespike (ours)", "spikes caught"] == 15
     assert cleaning.loc["PlantDespike (ours)", "false alarms"] <= 5
     assert (

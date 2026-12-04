@@ -6,7 +6,7 @@ include_external_packages = True
 # Layering. Higher layers may import lower ones, never the
 # reverse. Siblings separated by "|" must not import each other.
 [importlinter:contract:layers]
-name = core <- {spec | io} <- backends <- steps <- {pipeline | adapters} <- {eval | api | testing | handoff} <- integrations
+name = core <- {spec | io | viz} <- backends <- steps <- {pipeline | adapters} <- {eval | api | testing | handoff} <- integrations
 type = layers
 containers =
     flexsignal
@@ -16,7 +16,7 @@ layers =
     pipeline | adapters
     steps
     backends
-    spec | io
+    spec | io | viz
     core
 # Tests may use the whole package (the public API and the synthetic data in
 # flexsignal.testing), so imports *from* test modules are exempt. Library code
@@ -24,6 +24,9 @@ layers =
 ignore_imports =
     flexsignal.*.tests.** -> flexsignal
     flexsignal.*.tests.** -> flexsignal.testing.**
+    flexsignal.*.*.tests.** -> flexsignal
+    # SignalFrame.plot() draws with the viz engine, imported when it is called.
+    flexsignal.core.frame -> flexsignal.viz.frames
 
 [importlinter:contract:integrations-independent]
 name = integrations.flexpse and integrations.acquirium are independent
@@ -49,6 +52,7 @@ source_modules =
     flexsignal.api
     flexsignal.testing
     flexsignal.handoff
+    flexsignal.viz
     flexsignal.integrations.acquirium
 forbidden_modules =
     flexcore
@@ -74,6 +78,7 @@ source_modules =
     flexsignal.api
     flexsignal.testing
     flexsignal.handoff
+    flexsignal.viz
     flexsignal.integrations.flexpse
 forbidden_modules =
     acquirium

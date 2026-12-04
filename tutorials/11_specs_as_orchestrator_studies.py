@@ -13,7 +13,6 @@ def _():
     # controls. Lines marked "Display only" are not flex-signal; in your own
     # script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import pandas as pd
     from pydantic import BaseModel, ValidationError
 
@@ -30,37 +29,8 @@ def _():
         mo,
         pd,
         pickle,
-        plt,
         synthetic,
     )
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
 
 
 @app.cell(hide_code=True)
@@ -400,36 +370,23 @@ def _(fitted, fs, json, key, pickle, store, synthetic):
 
     on_worker = pickle.loads(pickle.dumps(fitted))
     pickled_matches = on_worker.transform({"historian": newer}).equals(on_newer)
-    return newer, newer_case, on_newer, pickled_matches, restored_matches
+    return newer, newer_case, on_newer, pickled_matches, restored, restored_matches
 
 
 @app.cell
-def _(COLORS, Flag, newer, newer_case, on_newer, plt, style):
+def _(Flag, newer, newer_case, on_newer, restored):
     _caught = on_newer.has_flag(Flag.OUTLIER)["flow"]
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.plot(newer.values["flow"], color=COLORS["fault"], lw=0.8, label="new day, raw")
-    _ax.plot(
-        on_newer.values["flow"],
-        color=COLORS["signal"],
-        lw=0.8,
-        label="cleaned with the stored fit",
-    )
-    _ax.plot(
-        newer.values["flow"][_caught],
-        "o",
-        ms=4,
-        mfc="none",
-        color=COLORS["fault"],
-        label="flagged",
-    )
-    style(_ax, "flow [m³/h]")
-    _ax.legend(
-        frameon=False, ncol=3, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0)
-    )
-    _fig.tight_layout()
     spikes_on_newer = int((_caught & newer_case.fault_mask("spike", "flow")).sum())
-    _fig
-    return (spikes_on_newer,)
+    # The restored fit draws what each of its steps did to the new day, with
+    # the limits it learned the day before: the new day in grey, the result in
+    # blue, and each step's removed values at their raw value.
+    newer_figure = restored.plot_steps(
+        {"historian": newer},
+        "flow",
+        title="The new day, cleaned with the stored fit",
+    )
+    newer_figure
+    return newer_figure, spikes_on_newer
 
 
 @app.cell(hide_code=True)
@@ -575,6 +532,7 @@ def _(
     fs,
     key,
     ledger,
+    newer_figure,
     outline_step_fields,
     pair_matches,
     params_round_trip,
@@ -612,6 +570,7 @@ def _(
     assert payload["blobs"] == {} and payload["spec_hash"] == key
     assert restored_matches and pickled_matches
     assert spikes_on_newer == 4
+    assert any("removed" in t.get_text() for t in newer_figure.legends[0].get_texts())
     assert ledger.loc["good spec", "status"] == "done"
     assert ledger.loc["negative Tukey k", "field"] == "steps.1.k"
     assert ledger.loc["misspelled slot", "field"] == "inputs"

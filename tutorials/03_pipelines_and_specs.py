@@ -14,43 +14,15 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import matplotlib.pyplot as plt
     import pandas as pd
 
     import flexsignal as fs
+    from flexsignal import viz
     from flexsignal.core import Flag
     from flexsignal.io import read_parquet
     from flexsignal.testing import synthetic
 
-    return Flag, Path, fs, json, mo, pd, plt, read_parquet, synthetic, tempfile
-
-
-@app.cell
-def _(plt):
-    # One palette and axis style for every tutorial, so the plots read alike.
-    COLORS = {
-        "signal": "#2b6cb0",
-        "truth": "#a0aec0",
-        "fault": "#dd6b20",
-        "filled": "#2f855a",
-        "excluded": "#edf2f7",
-    }
-
-    def style(ax, ylabel=None):
-        """Light grid, no box, muted ticks."""
-        ax.grid(axis="y", color="#e2e8f0", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        for side in ("left", "bottom"):
-            ax.spines[side].set_color("#a0aec0")
-        ax.tick_params(colors="#4a5568", labelsize=9)
-        if ylabel:
-            ax.set_ylabel(ylabel, color="#4a5568")
-        return ax
-
-    plt.rcParams["figure.dpi"] = 110
-    return COLORS, style
+    return Flag, Path, fs, json, mo, pd, read_parquet, synthetic, tempfile, viz
 
 
 @app.cell(hide_code=True)
@@ -230,6 +202,87 @@ def _(pd, result):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    ## Seeing what each step did
+
+    The provenance counts what each step changed; `plot_steps` draws it. A
+    run remembers its input, so `result.plot_steps()` replays the pipeline
+    one step at a time and draws one panel per stream a step changed: the
+    input in grey, the result in blue, and one colour and marker per step,
+    with the legend counting what each did. A value a step removed is a
+    hollow marker at its value before the step (the -999 codes sit on the
+    bottom edge); a value it filled is solid, at its new value. `truth`, the
+    synthetic data before the faults went in, is optional; with real data
+    you leave it out. `window=` zooms in.
+
+    The same figure comes from `pipe.plot_steps(raw)`, which fits the
+    pipeline on the data it draws, and from `fitted.plot_steps(new_data)`,
+    which draws a fitted pipeline on new data without refitting. Every one
+    returns a matplotlib figure, so a notebook shows it and a script can
+    save it.
+    """)
+    return
+
+
+@app.cell
+def _(case, result):
+    steps_figure = result.plot_steps(truth=case.clean)
+    steps_figure
+    return (steps_figure,)
+
+
+@app.cell
+def _(case, result):
+    zoom_figure = result.plot_steps(
+        truth=case.clean,
+        window=("2025-01-08 20:00", "2025-01-09 04:00"),
+        title="The frozen run, up close",
+        figsize=(9, 3),
+    )
+    zoom_figure
+    return (zoom_figure,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ### Saving the figures in one place
+
+    `viz.configure` sets the directory every figure is saved into (by default
+    `$FLEXSIGNAL_FIGURE_DIR`, or else `./figures`), and the formats. Then
+    `save="name"` on any plot method saves its figure there as it draws it,
+    once per format, and `viz.save(figure, "name")` saves one already drawn,
+    like the two above. A name with folders (`"flow_cleanup/steps"`) makes
+    them, and `save=True` uses a name made from what the figure shows. The run's
+    `report` (the spec hash, flag counts and step history) is plain JSON, so
+    it can go next to them.
+
+    While you explore, `viz.configure(autosave=True)` saves every figure you
+    draw, without `save=`, under a name made from what it shows. A figure
+    drawn again overwrites its file, so the folder always holds the latest
+    of each.
+    """)
+    return
+
+
+@app.cell
+def _(json, mo, result, steps_figure, viz, zoom_figure):
+    viz.configure("figures/03_pipelines")
+    viz.save(steps_figure, "flow_cleanup/steps")
+    viz.save(zoom_figure, "flow_cleanup/frozen_run")
+    figure_dir = viz.figure_settings().resolved_directory / "flow_cleanup"
+    (figure_dir / "report.json").write_text(json.dumps(result.report, indent=2))
+    saved_files = sorted(figure_dir.iterdir())
+    # Display only (marimo): render the result as formatted text.
+    mo.md(
+        f"Saved into `{figure_dir.as_posix()}`:\n\n"
+        + "\n".join(f"- `{path.name}`" for path in saved_files)
+    )
+    return figure_dir, saved_files
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     ## Mistakes are caught when the spec is loaded
 
     A spec is checked before any data is touched. An error names the exact
@@ -335,42 +388,34 @@ def _(Flag, fs, pd, test, test_case, train):
         ]
     ).round(1)
     tukey_comparison
-    return fitted, on_new_data, tukey_comparison
+    return fitted, tukey_comparison
 
 
 @app.cell
-def _(COLORS, fitted, on_new_data, plt, style, test):
-    _low, _high = fitted.states[0]["fences"]["flow"]
-    _fig, _ax = plt.subplots(figsize=(9, 2.8))
-    _ax.plot(
-        test.values["flow"],
-        color=COLORS["fault"],
-        lw=0.8,
-        label="test week, as measured",
-    )
-    _ax.plot(on_new_data.values["flow"], color=COLORS["signal"], lw=0.8, label="kept")
-    for _limit in (_low, _high):
-        _ax.axhline(_limit, color=COLORS["truth"], ls="--", lw=1)
+def _(fitted, test, test_case, viz):
+    # The fitted pipeline draws the new week without refitting; the
+    # fault-free week goes underneath.
+    tukey_figure = fitted.plot_steps(test, truth=test_case.clean, figsize=(9, 2.8))
+    # It is a matplotlib figure: add the upper limit Tukey learned.
+    _high = fitted.states[0]["fences"]["flow"][1]
+    _ax = tukey_figure.axes[0]
+    _ax.axhline(_high, color=viz.COLORS["text"], ls="--", lw=1)
     _ax.text(
-        test.index[10],
+        _ax.get_xlim()[0],
         _high + 3,
-        "limits fitted on the training week",
+        " upper limit fitted on the training week",
         fontsize=8,
-        color="#4a5568",
+        color=viz.COLORS["text"],
     )
-    style(_ax, "flow [m³/h]")
-    _ax.legend(
-        frameon=False, ncol=2, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0)
-    )
-    _fig.tight_layout()
-    _fig
-    return
+    tukey_figure
+    return (tukey_figure,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Tukey removes only the offset readings above its upper limit. The
+    Tukey removes only the offset readings above its upper limit (the
+    hollow orange markers, at their measured value). The
     offset readings near the bottom of the daily cycle still look plausible.
     A rule that only looks at single values can't tell those are wrong. The
     calibration tutorial (coming with the next release) deals with them by
@@ -464,13 +509,18 @@ def _(fs, json, mo, pipe, raw, read_parquet, workdir):
 @app.cell
 def _(
     disk_round_trip,
+    figure_dir,
     hash_table,
     identical,
     result,
     same_after_payload,
     same_after_reload,
+    saved_files,
     spec_errors,
+    steps_figure,
     tukey_comparison,
+    tukey_figure,
+    zoom_figure,
 ):
     # These checks run when CI runs the tutorial as a script.
     assert identical and same_after_reload and same_after_payload and disk_round_trip
@@ -482,6 +532,26 @@ def _(
     assert _trained["offset readings removed"] > _self["offset readings removed"]
     assert _trained["good readings removed"] == 0
     assert [r["kind"] for r in result.provenance][0] == "range"
+
+    def _legend(fig):
+        return [t.get_text() for t in fig.legends[0].get_texts()]
+
+    # One legend entry per step that changed flow, numbered as in the pipeline.
+    _changed = [r for r in result.provenance if r["samples_changed"].get("flow")]
+    _steps = _legend(steps_figure)[3:]  # after truth, input and result
+    assert len(_steps) == len(_changed)
+    assert _steps[0] == "1. range (sentinels): 4 removed"
+    assert _steps[-1].startswith(f"{len(result.provenance)}. interpolate: ")
+    assert len(_legend(zoom_figure)) < len(_legend(steps_figure))  # in view only
+    # Every figure, and the report, is on disk.
+    assert figure_dir.as_posix().endswith("figures/03_pipelines/flow_cleanup")
+    assert [path.name for path in saved_files] == [
+        "frozen_run.png",
+        "report.json",
+        "steps.png",
+    ]
+    _removed = _trained["offset readings removed"] + _trained["good readings removed"]
+    assert f"1. tukey: {_removed} removed" in _legend(tukey_figure)
     return
 
 
