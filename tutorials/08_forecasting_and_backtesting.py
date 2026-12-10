@@ -107,7 +107,7 @@ def _(fs, raw):
             "flow", horizon="1D", seasonal=SEASONS, quantiles=[0.1, 0.9]
         )
     )
-    forecast = fs.run(pipe.spec, raw).signal
+    _, forecast = pipe.run_on(raw)
 
     # 2. Backtest it against the same time yesterday, on four past days.
     backtest = fs.backtest(
@@ -182,12 +182,9 @@ def _(SEASONS, fs, pipe, raw):
     }
     cleaning = list(pipe.spec.steps[:-1])
     last_day = {
-        kind: fs.run(
-            fs.Pipeline(
-                [*cleaning, step.model_copy(update={"issue_time": ISSUE})], name=kind
-            ).spec,
-            raw,
-        ).signal
+        kind: fs.Pipeline(
+            [*cleaning, step.model_copy(update={"issue_time": ISSUE})], name=kind
+        ).run_on(raw)[1]
         for kind, step in METHODS.items()
     }
     return METHODS, last_day
@@ -204,14 +201,12 @@ def _(METHODS, mo):
 
 
 @app.cell
-def _(METHOD_COLORS, fs, last_day, np, shown, truth):
+def _(METHOD_COLORS, fs, last_day, shown, truth):
     errors = {}
     for _kind, _sf in last_day.items():
         _rows = _sf.has_flag(fs.Flag.FORECAST)["flow"]
         _pred = _sf.values["flow"][_rows]
-        errors[_kind] = float(
-            np.sqrt(np.mean((_pred - truth.reindex(_pred.index)) ** 2))
-        )
+        errors[_kind] = fs.eval.metrics(truth, _pred)["rmse"]
 
     def _part(sf, forecast):
         """The forecast rows of a frame (forecast=True), or the rows before them."""
@@ -470,7 +465,7 @@ def _(mo):
       keeps them visible. See the how-to guide *Forecast and backtest*.
     - `Regression` can also use the target's own recent values (`lags`) and
       streams known only up to now (`past`, at a lag of at least the horizon).
-    - Save the fitted pipeline and run `transform` on tomorrow's data: it
+    - Save the fitted pipeline and run `apply_to` on tomorrow's data: it
       forecasts from the newest hour without refitting.
     """)
     return

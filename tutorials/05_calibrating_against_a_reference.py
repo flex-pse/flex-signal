@@ -12,7 +12,6 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import numpy as np
     import pandas as pd
 
     import flexsignal as fs
@@ -20,7 +19,7 @@ def _():
     from flexsignal.core import Flag, evaluate_condition
     from flexsignal.testing import synthetic
 
-    return Flag, evaluate_condition, fs, json, mo, np, pd, synthetic, viz
+    return Flag, evaluate_condition, fs, json, mo, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -52,16 +51,13 @@ def _(mo):
 
 
 @app.cell
-def _(np, synthetic):
+def _(synthetic):
     case = synthetic.abcd(seed=0)
     raw = case.signal()
+    # The true flow. Errors below are fs.eval.metrics(true_a, values)["rmse"],
+    # the RMS error over the rows that have a value.
     true_a = case.underlying["A"]
-
-    def rmse(values, truth=true_a):
-        """RMS error against the true flow, over the rows that have a value."""
-        return float(np.sqrt(np.nanmean((values - truth).to_numpy() ** 2)))
-
-    return case, raw, rmse, true_a
+    return case, raw, true_a
 
 
 @app.cell
@@ -119,7 +115,7 @@ def _(fs, raw):
         reference="B",  # the trusted stream
         fit_when="C == 0 and D == 0 and B > 0",  # when B can be trusted
     )
-    fitted, out = fs.Pipeline([calibrate]).fit_transform(raw)
+    fitted, out = fs.Pipeline([calibrate]).run_on(raw)
 
     # The result is a new stream, A_clean, next to the originals.
     out.to_pandas().loc["2025-01-12 06:45":"2025-01-12 07:15", ["A", "B", "A_clean"]]
@@ -127,10 +123,12 @@ def _(fs, raw):
 
 
 @app.cell
-def _(fitted, fs, mo, out, raw, rmse):
+def _(fitted, fs, mo, out, raw, true_a):
     _metrics = fitted.states[0]["metrics"]
     _first = fs.core.flag_names(int(out.flags["A_clean"].loc["2025-01-12 06:45"]))
     _later = fs.core.flag_names(int(out.flags["A_clean"].loc["2025-01-12 07:15"]))
+    _clean_error = fs.eval.metrics(true_a, out.values["A_clean"])["rmse"]
+    _raw_error = fs.eval.metrics(true_a, raw.values["A"])["rmse"]
     # Display only (marimo): render the result as formatted text.
     mo.md(f"""
     Until 07:00, B is reporting and trusted, so `A_clean` takes B's own
@@ -138,12 +136,12 @@ def _(fitted, fs, mo, out, raw, rmse):
     `A_clean` is A run through the fitted calibration (flags:
     {", ".join(_later)}). The fit used **{_metrics["rows"]}** trusted rows
     (R² = {_metrics["r2"]:.3f}), and `A_clean` is off by
-    **{rmse(out.values["A_clean"]):.2f} m³/h** over the fortnight, against
-    {rmse(raw.values["A"]):.1f} m³/h for raw A.
+    **{_clean_error:.2f} m³/h** over the fortnight, against
+    {_raw_error:.1f} m³/h for raw A.
 
     `fitted` is the fitted pipeline: the spec plus the calibration's
     coefficients, saved as JSON with `fitted.save(...)` and applied to new
-    data with `fitted.transform(...)`. The rest of this tutorial looks at
+    data with `fitted.apply_to(...)`. The rest of this tutorial looks at
     what each option of `Calibrate` does.
     """)
     return
@@ -182,16 +180,14 @@ def _(mo):
 
 
 @app.cell
-def _(FIT_WHEN, evaluate_condition, fs, pd, raw, rmse):
-    def calibrated(**options):
-        """Fit Calibrate on the raw data and return (fitted, corrected frame)."""
-        step = fs.correct.Calibrate(target="A", reference="B", **options)
-        return fs.Pipeline([step]).fit_transform(raw)
-
+def _(FIT_WHEN, evaluate_condition, fs, pd, raw, true_a):
     _rows = []
     fit_when_outputs = {}  # choice -> (corrected A, rows used for the fit)
     for _label, _condition in FIT_WHEN.items():
-        _fitted, _out = calibrated(fit_when=_condition, prefer_reference=False)
+        _step = fs.correct.Calibrate(
+            target="A", reference="B", fit_when=_condition, prefer_reference=False
+        )
+        _fitted, _out = fs.Pipeline([_step]).run_on(raw)
         _metrics = _fitted.states[0]["metrics"]
         _used = raw.values["B"].notna()
         if _condition is not None:
@@ -202,12 +198,14 @@ def _(FIT_WHEN, evaluate_condition, fs, pd, raw, rmse):
                 "fit_when": _label,
                 "rows fitted": _metrics["rows"],
                 "fit R²": round(_metrics["r2"], 3),
-                "error of corrected A [m³/h]": round(rmse(_out.values["A_clean"]), 2),
+                "error of corrected A [m³/h]": round(
+                    fs.eval.metrics(true_a, _out.values["A_clean"])["rmse"], 2
+                ),
             }
         )
     fit_when_table = pd.DataFrame(_rows).set_index("fit_when")
-    raw_error = rmse(raw.values["A"])
-    return calibrated, fit_when_outputs, fit_when_table, raw_error
+    raw_error = fs.eval.metrics(true_a, raw.values["A"])["rmse"]
+    return fit_when_outputs, fit_when_table, raw_error
 
 
 @app.cell
@@ -229,7 +227,7 @@ def _(fit_when_choice, fit_when_table, mo, raw_error):
 
 
 @app.cell
-def _(fit_when_choice, fit_when_outputs, raw, rmse, true_a, viz):
+def _(fit_when_choice, fit_when_outputs, fs, raw, true_a, viz):
     _day = slice("2025-01-12", "2025-01-13")
     _fig, _axes = viz.new_figure(2, 2, figsize=(10, 5.4), sharex=True, sharey=True)
     for _ax, (_label, (_clean, _used)) in zip(
@@ -253,8 +251,9 @@ def _(fit_when_choice, fit_when_outputs, raw, rmse, true_a, viz):
             _b[~_in_fit], "x", ms=4, color=viz.COLORS["fault"], label="B, left out"
         )
         _chosen = _label == fit_when_choice.value
+        _error = fs.eval.metrics(true_a, _clean)["rmse"]
         _ax.set_title(
-            f"{_label}\nerror over the fortnight {rmse(_clean):.1f} m³/h",
+            f"{_label}\nerror over the fortnight {_error:.1f} m³/h",
             loc="left",
             fontsize=9,
             fontweight="bold" if _chosen else "normal",
@@ -308,17 +307,20 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, calibrated, pd, rmse):
+def _(Flag, fs, pd, raw, true_a):
     TRUSTED = "C == 0 and D == 0 and B > 0"
-    fitted_static, corrected = calibrated(fit_when=TRUSTED)
+    fitted_static, corrected = fs.Pipeline(
+        [fs.correct.Calibrate(target="A", reference="B", fit_when=TRUSTED)]
+    ).run_on(raw)
     _flags = corrected.flags["A_clean"]
     _from_b = (_flags & int(Flag.CORRECTED)) == 0
+    _a_clean = corrected.values["A_clean"]
     sources = pd.DataFrame(
         {
             "rows": [int(_from_b.sum()), int((~_from_b).sum())],
             "error [m³/h]": [
-                round(rmse(corrected.values["A_clean"][_from_b]), 2),
-                round(rmse(corrected.values["A_clean"][~_from_b]), 2),
+                round(fs.eval.metrics(true_a, _a_clean[_from_b])["rmse"], 2),
+                round(fs.eval.metrics(true_a, _a_clean[~_from_b])["rmse"], 2),
             ],
         },
         index=["B itself (trusted rows)", "calibrated A (CORRECTED)"],
@@ -359,29 +361,29 @@ def _(mo):
 
 
 @app.cell
-def _(TRUSTED, fs, np, pd, synthetic):
+def _(TRUSTED, fs, pd, synthetic):
     drift_case = synthetic.abcd(seed=0, drift_per_day=2.0)
     drift_raw = drift_case.signal()
     drift_truth = drift_case.underlying["A"]
 
-    def drift_run(refit):
-        """Calibrate the drifting data; return the corrected A."""
-        step = fs.correct.Calibrate(
+    drift_results = {}  # refit label -> corrected A
+    for _label, _refit in [
+        ("static", "static"),
+        *[(_window, {"rolling": _window}) for _window in ["1D", "2D", "4D", "7D"]],
+    ]:
+        _step = fs.correct.Calibrate(
             target="A",
             reference="B",
             fit_when=TRUSTED,
-            refit=refit,
+            refit=_refit,
             prefer_reference=False,
         )
-        return fs.Pipeline([step]).fit_transform(drift_raw)[1].values["A_clean"]
-
-    drift_results = {"static": drift_run("static")}
-    for _window in ["1D", "2D", "4D", "7D"]:
-        drift_results[_window] = drift_run({"rolling": _window})
+        _, _out = fs.Pipeline([_step]).run_on(drift_raw)
+        drift_results[_label] = _out.values["A_clean"]
     drift_table = pd.DataFrame(
         {
             "error [m³/h]": {
-                k: round(float(np.sqrt(np.mean((v - drift_truth) ** 2))), 2)
+                k: round(fs.eval.metrics(drift_truth, v)["rmse"], 2)
                 for k, v in drift_results.items()
             }
         }
@@ -445,7 +447,7 @@ def _(mo):
 
 
 @app.cell
-def _(TRUSTED, drift_case, fs, json, np):
+def _(TRUSTED, drift_case, fs, json):
     gappy = drift_case.with_gaps("A", count=6, length=24)
     pipeline = fs.Pipeline(
         [
@@ -474,13 +476,14 @@ def _(TRUSTED, drift_case, fs, json, np):
     spec_text = json.dumps(fs.dump_spec(pipeline.spec), indent=2)
     result = fs.run(spec_text, gappy.signal())
     final = result.signal.values["A_clean"]
-    final_error = float(np.sqrt(np.mean((final - gappy.underlying["A"]) ** 2)))
+    final_error = fs.eval.metrics(gappy.underlying["A"], final)["rmse"]
     return final, final_error, gappy, result, spec_text
 
 
 @app.cell
-def _(final, final_error, gappy, mo, result, spec_text):
+def _(final, final_error, fs, gappy, mo, result, spec_text):
     _counts = result.signal.flag_counts()["A_clean"]["flags"]
+    _raw_error = fs.eval.metrics(gappy.underlying["A"], gappy.observed["A"])["rmse"]
     _title = f"The spec: {len(spec_text.splitlines())} lines of JSON"
     # Display only (marimo): text above a collapsible section.
     mo.vstack(
@@ -488,9 +491,7 @@ def _(final, final_error, gappy, mo, result, spec_text):
             mo.md(
                 f"`A_clean` has a value at **{int(final.notna().sum())}** of "
                 f"{len(final)} rows and is off by **{final_error:.2f} m³/h**; raw A "
-                f"was off by "
-                f"{float(((gappy.observed['A'] - gappy.underlying['A']) ** 2).mean() ** 0.5):.1f}. "
-                f"Flag counts: {_counts}."
+                f"was off by {_raw_error:.1f}. Flag counts: {_counts}."
             ),
             mo.accordion({_title: mo.md(f"```json\n{spec_text}\n```")}),
         ]

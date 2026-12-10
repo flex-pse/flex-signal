@@ -85,18 +85,19 @@ def _(mo):
 
 
 @app.cell
-def _(clean, fs, hide_values, np):
+def _(clean, fs, hide_values):
     # Hide three 6-hour gaps in the flow; `hidden` marks where.
     masked, hidden = hide_values(clean, ["flow"], gap="6h", count=3, seed=0)
 
     # An imputer is a step like any other: describe it, then fit and apply it.
     imputer = fs.impute.Regression("flow", features=["pressure"])
-    _, filled = fs.Pipeline([imputer]).fit_transform(masked)
+    _, filled = fs.Pipeline([imputer]).run_on(masked)
 
     # Score the fill against the values that were hidden.
     _where = hidden["flow"]
-    error = filled.values["flow"][_where] - clean.values["flow"][_where]
-    rms_error = float(np.sqrt(np.mean(error**2)))
+    rms_error = fs.eval.metrics(
+        clean.values["flow"][_where], filled.values["flow"][_where]
+    )["rmse"]
     rms_error
     return imputer, rms_error
 
@@ -213,7 +214,7 @@ def _(candidates, clean, draw_fills, fs, gap_choice, np, pd):
     one_gap_hidden = pd.Series(False, index=clean.index)
     one_gap_hidden.iloc[_where] = True
     one_gap_fills = {
-        _name: fs.Pipeline([candidates[_name]]).fit_transform(_masked)[1]
+        _name: fs.Pipeline([candidates[_name]]).run_on(_masked)[1]
         for _name in (
             "linear",
             "kalman + daily cycle",
@@ -238,7 +239,7 @@ def _(candidates, clean, draw_fills, fs, gap_choice, np, pd):
 
 
 @app.cell
-def _(FILL_COLORS, clean, np, viz):
+def _(FILL_COLORS, clean, fs, viz):
     def draw_fills(fills, masked, hidden, window, title):
         """The true flow, each fill in its method's colour, and what they saw."""
         truth = clean.values["flow"][hidden]
@@ -251,7 +252,7 @@ def _(FILL_COLORS, clean, np, viz):
             figsize=(10, 3.4),
         )
         for name, out in fills.items():
-            error = np.sqrt(np.mean((out.values["flow"][hidden] - truth) ** 2))
+            error = fs.eval.metrics(truth, out.values["flow"][hidden])["rmse"]
             # With the masked data's flags, a fill is a line in its method's
             # colour, not the dots every filled value gets.
             out.evolve(flags=masked.flags).plot(
@@ -358,7 +359,7 @@ def _(GAPS, candidates, clean, fill_gap_choice, fs, hide_values, np):
     fill_hidden = _hidden["flow"].to_numpy()
     fill_masked = _masked
     fills = {
-        _name: fs.Pipeline([_step]).fit_transform(_masked)[1]
+        _name: fs.Pipeline([_step]).run_on(_masked)[1]
         for _name, _step in candidates.items()
     }
     # Split the hidden samples into the six separate gaps.
@@ -367,7 +368,7 @@ def _(GAPS, candidates, clean, fill_gap_choice, fs, hide_values, np):
     _truth = clean.values["flow"].to_numpy()
     _linear = fills["linear"].values["flow"].to_numpy()
     worst_run = int(
-        np.argmax([np.mean((_linear[r] - _truth[r]) ** 2) for r in fill_runs])
+        np.argmax([fs.eval.metrics(_truth[r], _linear[r])["rmse"] for r in fill_runs])
     )
     return fill_hidden, fill_masked, fill_runs, fills, worst_run
 

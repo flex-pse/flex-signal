@@ -220,10 +220,10 @@ def test_a_fitted_forecaster_saves_as_json_and_forecasts_new_data(tmp_path):
     fitted = fs.fit(spec, fs.SignalFrame.from_frame(train, units=hourly.units))
     json.dumps(fitted.to_payload())
     loaded = fs.FittedPipeline.load(fitted.save(tmp_path / "fitted"))
-    new = loaded.transform(hourly)
+    new = loaded.apply_to(hourly)
     # The last hourly bin ends at midnight: the data runs to 23:55 on the 19th.
     assert new.meta["flow"].issue_time == "2025-01-20T00:00:00+00:00"
-    again = fitted.transform(hourly)
+    again = fitted.apply_to(hourly)
     assert new.values.equals(again.values)
 
 

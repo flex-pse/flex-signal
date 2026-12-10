@@ -346,7 +346,7 @@ def _(mo):
 
 
 @app.cell
-def _(case, clean, np, pd, result):
+def _(case, clean, fs, pd, result):
     _truth = case.underlying["biogas"]
     _faulty = case.fault_mask("spike", "biogas") | case.fault_mask("stuck", "biogas")
     _meter = case.observed["biogas"][~_faulty]
@@ -359,8 +359,8 @@ def _(case, clean, np, pd, result):
     calibration_scores = pd.DataFrame(
         {
             "RMSE vs truth [m³/h]": [
-                float(np.sqrt(((_meter - _truth[_meter.index]) ** 2).mean())),
-                float(np.sqrt(((_corrected - _truth) ** 2).mean())),
+                fs.eval.metrics(_truth, _meter)["rmse"],
+                fs.eval.metrics(_truth, _corrected)["rmse"],
             ],
             "mean error [m³/h]": [
                 float((_meter - _truth[_meter.index]).mean()),
@@ -645,17 +645,20 @@ def _(DAILY, DAY, fs, pd, pipe, raw):
         name="feed_forecast",
     )
 
-    def raw_between(start, end):
-        """The raw data from start up to (not including) end."""
-        window = fs.select.Window(start=start.isoformat(), end=end.isoformat())
-        return fs.run(fs.Pipeline([window]).spec, raw).signal
+    # The raw data from 14 and 21 days before the model day up to (not
+    # including) it: the forecast's history, and the backtest's.
+    _end = DAY.isoformat()
+    _, last_14_days = fs.Pipeline(
+        [fs.select.Window(start=(DAY - pd.Timedelta("14D")).isoformat(), end=_end)]
+    ).run_on(raw)
+    _, last_21_days = fs.Pipeline(
+        [fs.select.Window(start=(DAY - pd.Timedelta("21D")).isoformat(), end=_end)]
+    ).run_on(raw)
 
-    feed_forecast = fs.run(
-        forecast_pipe.spec, raw_between(DAY - pd.Timedelta("14D"), DAY)
-    ).signal
+    _, feed_forecast = forecast_pipe.run_on(last_14_days)
     backtest = fs.backtest(
         forecast_pipe.spec,
-        raw_between(DAY - pd.Timedelta("21D"), DAY),
+        last_21_days,
         folds=4,
         train="14D",
         compare=[fs.forecast.SeasonalNaive("feed", horizon=HORIZON, season="1D")],

@@ -17,11 +17,3 @@ flex-pse
 .. autofunction:: time_scopes
 
 .. autofunction:: apply_values
-
-Acquirium
----------
-
-The Acquirium integration is a placeholder.
-
-.. automodule:: flexsignal.integrations.acquirium
-   :no-members:

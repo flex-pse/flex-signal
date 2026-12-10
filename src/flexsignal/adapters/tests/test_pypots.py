@@ -279,7 +279,7 @@ def _same_from_python_json_and_reload(spec, python_steps, sf, tmp_path):
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved, plugins=[MODULE])
-    again = loaded.transform(sf)
+    again = loaded.apply_to(sf)
     pd.testing.assert_frame_equal(again.values, from_json.signal.values)
     return from_json.signal
 

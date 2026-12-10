@@ -184,7 +184,7 @@ def benchmark_imputers(
             )
             for name, imputer in imputers.items():
                 steps = [imputer] if isinstance(imputer, StepSpec) else list(imputer)
-                _, filled_sf = Pipeline(steps, name=name).fit_transform(masked)
+                _, filled_sf = Pipeline(steps, name=name).run_on(masked)
                 filled = filled_sf.values
                 for col in streams:
                     where = hidden[col].to_numpy()

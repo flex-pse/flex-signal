@@ -363,9 +363,9 @@ def _(synthetic):
 def _(Flag, fs, pd, test, test_case, train):
     tukey = fs.Pipeline([fs.clean.Tukey("flow", k=1.5)], name="tukey_flow")
     fitted = tukey.fit(train)
-    on_new_data = fitted.transform(test)
+    on_new_data = fitted.apply_to(test)
     refitted = tukey.fit(test)
-    on_itself = refitted.transform(test)
+    on_itself = refitted.apply_to(test)
 
     _offset = test_case.fault_mask("step", "flow")
     tukey_comparison = pd.DataFrame(
@@ -453,12 +453,12 @@ def _(Path, fitted, fs, json, mo, tempfile, test):
     workdir = Path(tempfile.mkdtemp(prefix="flexsignal-tutorial-"))
     saved_to = fitted.save(workdir / "tukey_flow")
     reloaded = fs.FittedPipeline.load(saved_to)
-    same_after_reload = reloaded.transform(test).equals(fitted.transform(test))
+    same_after_reload = reloaded.apply_to(test).equals(fitted.apply_to(test))
     _payload = fitted.to_payload()
     same_after_payload = (
         fs.FittedPipeline.from_payload(json.loads(json.dumps(_payload)))
-        .transform(test)
-        .equals(fitted.transform(test))
+        .apply_to(test)
+        .equals(fitted.apply_to(test))
     )
     _files = sorted(
         p.relative_to(saved_to).as_posix() for p in saved_to.rglob("*.json")

@@ -14,8 +14,8 @@ def _rmse(out, case, stream="A_clean"):
     return float(np.sqrt(np.nanmean(error.to_numpy() ** 2)))
 
 
-def _fit_transform(step, sf):
-    fitted, out = fs.Pipeline([step]).fit_transform(sf)
+def _run_on(step, sf):
+    fitted, out = fs.Pipeline([step]).run_on(sf)
     return fitted, out
 
 
@@ -25,16 +25,14 @@ def test_calibrate_recovers_the_true_a(seed):
     # The key calibration check: A_clean matches the true A to within its noise.
     case = synthetic.abcd(seed=seed)
     step = fs.correct.Calibrate(target="A", reference="B", fit_when=TRUSTED)
-    fitted, out = _fit_transform(step, case.signal())
+    fitted, out = _run_on(step, case.signal())
     assert _rmse(out, case) < 1.5  # raw A is off by ~10
     assert out.values["A_clean"].notna().all()
     metrics = fitted.states[0]["metrics"]
     assert metrics["r2"] > 0.99
     assert fitted.report()["fit"]["steps"][0]["fit_metrics"] == metrics
     # Fitting on every reference sample, bad ones included, is far worse.
-    _, naive = _fit_transform(
-        fs.correct.Calibrate(target="A", reference="B"), case.signal()
-    )
+    _, naive = _run_on(fs.correct.Calibrate(target="A", reference="B"), case.signal())
     assert _rmse(naive, case) > 5
 
 
@@ -44,8 +42,8 @@ def test_rolling_refit_tracks_drift_that_static_misses(seed):
     case = synthetic.abcd(seed=seed, drift_per_day=2.0)
     static = fs.correct.Calibrate(target="A", reference="B", fit_when=TRUSTED)
     rolling = static.model_copy(update={"refit": fs.correct.RollingRefit(rolling="1D")})
-    assert _rmse(_fit_transform(static, case.signal())[1], case) > 5
-    assert _rmse(_fit_transform(rolling, case.signal())[1], case) < 2
+    assert _rmse(_run_on(static, case.signal())[1], case) > 5
+    assert _rmse(_run_on(rolling, case.signal())[1], case) < 2
 
 
 @pytest.mark.unit
@@ -55,7 +53,7 @@ def test_flags_reference_rows_and_apply_when():
     step = fs.correct.Calibrate(
         target="A", reference="B", fit_when=TRUSTED, apply_when="C == 0"
     )
-    _, out = _fit_transform(step, sf)
+    _, out = _run_on(step, sf)
     trusted = fs.core.evaluate_condition(sf, TRUSTED).to_numpy()
     flags = out.flags["A_clean"].to_numpy()
     values = out.values["A_clean"].to_numpy()
@@ -70,7 +68,7 @@ def test_flags_reference_rows_and_apply_when():
     assert out.units["A_clean"] == "m^3/hr"
     # Without prefer_reference every applied row is a prediction.
     no_ref = step.model_copy(update={"prefer_reference": False})
-    _, out2 = _fit_transform(no_ref, sf)
+    _, out2 = _run_on(no_ref, sf)
     assert np.all(out2.flags["A_clean"].to_numpy()[~off] == int(Flag.CORRECTED))
 
 
@@ -94,7 +92,7 @@ def test_every_model_calibrates(options):
     step = fs.correct.Calibrate(
         target="A", reference="B", fit_when=TRUSTED, prefer_reference=False, **options
     )
-    _, out = _fit_transform(step, case.signal())
+    _, out = _run_on(step, case.signal())
     assert _rmse(out, case) < 1.6
 
 
@@ -103,8 +101,8 @@ def test_output_can_replace_the_target_and_json_gives_the_same_result():
     case = synthetic.abcd(seed=0, periods=2 * 288)
     step = fs.correct.Calibrate(target="A", reference="B", output="A", fit_when=TRUSTED)
     spec = fs.Pipeline([step]).spec
-    _, out = fs.Pipeline([step]).fit_transform(case.signal())
-    _, again = fs.Pipeline.from_spec(fs.dump_spec(spec)).fit_transform(case.signal())
+    _, out = fs.Pipeline([step]).run_on(case.signal())
+    _, again = fs.Pipeline.from_spec(fs.dump_spec(spec)).run_on(case.signal())
     assert out.columns == ["A", "B", "C", "D"]
     assert out.equals(again)
 

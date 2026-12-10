@@ -365,11 +365,11 @@ def _(fitted, fs, json, key, pickle, store, synthetic):
     newer = newer_case.signal().select(["flow", "pressure"])
 
     restored = fs.FittedPipeline.from_payload(json.loads(store[f"fits/{key}"]))
-    on_newer = restored.transform({"historian": newer})
-    restored_matches = on_newer.equals(fitted.transform({"historian": newer}))
+    on_newer = restored.apply_to({"historian": newer})
+    restored_matches = on_newer.equals(fitted.apply_to({"historian": newer}))
 
     on_worker = pickle.loads(pickle.dumps(fitted))
-    pickled_matches = on_worker.transform({"historian": newer}).equals(on_newer)
+    pickled_matches = on_worker.apply_to({"historian": newer}).equals(on_newer)
     return newer, newer_case, on_newer, pickled_matches, restored, restored_matches
 
 

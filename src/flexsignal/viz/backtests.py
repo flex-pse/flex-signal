@@ -46,6 +46,7 @@ def draw_backtest(
     figsize: tuple[float, float] | None = None,
     legend_loc: str | None = "right",
     save: SaveAs = None,
+    show: bool = False,
 ) -> Any:
     """Draw a backtest (see :meth:`flexsignal.eval.BacktestResult.plot`)."""
     df = forecasts
@@ -160,4 +161,4 @@ def draw_backtest(
         style(err_ax, "forecast - actual")
     title(ax, title_text)
     legend(ax, legend_loc, ncols=2)
-    return finish(fig, save, slug("backtest", stream))
+    return finish(fig, save, slug("backtest", stream), show=show)

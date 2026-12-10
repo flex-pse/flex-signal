@@ -6,6 +6,11 @@ import pytest
 
 TIER_MARKERS = {"unit", "component", "integration"}
 
+# Tests draw figures without a screen. A script with a window backend gets
+# pyplot figures (flexsignal.viz.new_figure); tests must not open windows, and
+# tutorials run as subprocesses inherit this too.
+os.environ.setdefault("MPLBACKEND", "Agg")
+
 
 def _make_idaes_dirs():
     """Create IDAES's data folders before any pytest worker imports flex-pse.

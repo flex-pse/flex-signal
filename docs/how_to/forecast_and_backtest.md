@@ -26,8 +26,7 @@ pipe.add_step(
 ## 2. Forecast
 
 ```python
-result = fs.run(pipe.spec, case.signal())
-forecast = result.signal
+fitted, forecast = pipe.run_on(case.signal())
 ahead = forecast.has_flag(fs.Flag.FORECAST)["flow"]
 print(forecast.meta["flow"].issue_time)                       # the last hour with data
 print(forecast.values.loc[ahead, ["flow__q10", "flow", "flow__q90"]].head())
@@ -39,9 +38,8 @@ earlier time, set `issue_time="2025-01-15T23:00:00Z"` on the step.
 To forecast again tomorrow without refitting, keep the fitted pipeline and give it the newer data:
 
 ```python
-fitted = result.fitted
 fitted.save("flow_forecast", overwrite=True)
-newer = fs.FittedPipeline.load("flow_forecast").transform(case.signal())
+newer = fs.FittedPipeline.load("flow_forecast").apply_to(case.signal())
 ```
 
 ## 3. Backtest against baselines

@@ -7,6 +7,24 @@ all use one layout: a panel per stream, with a colour and marker for each step, 
 Every figure is a matplotlib figure, which a notebook shows as is. You need matplotlib for them:
 `pip install flex-signal[viz]` (the `tutorials` extra includes it).
 
+Every plot method returns a matplotlib figure. A notebook (Jupyter, marimo) shows it when it is a cell's result. In a
+script, pass `show=True`, or call `plt.show()` after drawing as with any matplotlib figure, or save it with `save=`
+(section 5):
+
+```python
+import matplotlib.pyplot as plt
+
+import flexsignal as fs
+from flexsignal.testing import synthetic
+
+raw = synthetic.plant().with_spikes("flow").signal()
+despike = fs.Pipeline([fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0)])
+despike.plot_steps(raw, show=True)  # opens a window; the script waits until you close it
+
+despike.plot_steps(raw)  # or draw several figures ...
+plt.show()  # ... and open them all at once
+```
+
 ## 1. See the faults you injected
 
 Each `with_*` call on a synthetic case is recorded, and `plot_steps` draws them. The fault-free data is grey, the
@@ -52,17 +70,35 @@ pipe.plot_steps(raw)  # legend: "1. range: 4 removed", ..., "4. interpolate: 18 
 A `Pipeline` is fitted on the data it draws. A fitted pipeline draws new data without refitting:
 `fitted.plot_steps(new_data)`. A run draws its own data: `fs.run(spec, raw).plot_steps()`.
 
-To see one stretch in detail, pass a `window`. With synthetic data, the ground truth can go underneath:
+To see one stretch in detail, pass a `window`: `(start, end)`, or a duration such as `"24h"` for the end of the data.
+With synthetic data, the ground truth can go underneath:
 
 ```python
 pipe.plot_steps(raw, "flow", truth=case.clean, window=("2025-01-08 18:00", "2025-01-09 06:00"))
+pipe.plot_steps(raw, "flow", window="24h")  # the last 24 hours
 ```
+
+On real data, the reference is usually another stream in the same data, such as a trusted meter. Name it, and it is
+drawn under every panel; `{panel: stream}` draws it under the panels you name only:
+
+```python
+abcd = synthetic.abcd().signal()
+calibrate = fs.Pipeline([fs.correct.Calibrate(target="A", reference="B")])
+calibrate.plot_steps(abcd, "A_clean", truth="B", window="2D")
+_, corrected = calibrate.run_on(abcd)
+corrected.plot(["A", "A_clean"], truth={"A_clean": "B"})
+```
+
+A calibration's panel also shows what it was made from: its target before calibrating as the input, the reference
+values it fitted on (green dots), and the ones `fit_when` left out (orange crosses), each counted in the legend. When
+no later step changes the output, the calibration's line is the result line, so the legend has only `result`. The
+result is drawn on top of every mark, and an input that no step changed isn't drawn under it.
 
 `case.plot_detection(result)` scores the cleaner against the faults the case injected. A caught fault is a green dot, a
 false alarm an orange cross, and a missed fault an orange square:
 
 ```python
-clean = pipe.fit(raw).transform(raw)
+_, clean = pipe.run_on(raw)
 case.plot_detection(clean)  # "flow: 46 caught, 0 false alarms, 0 missed"
 ```
 
@@ -75,7 +111,7 @@ excluded periods grey and values still missing orange. A forecast is dashed, wit
 clean.plot(["flow", "pressure"])
 
 step = fs.forecast.Persistence("flow", horizon="1D", quantiles=[0.1, 0.9])
-forecast = fs.Pipeline([step]).fit(clean).transform(clean)
+_, forecast = fs.Pipeline([step]).run_on(clean)
 forecast.plot("flow", window=("2025-01-11", None))
 ```
 
@@ -83,13 +119,11 @@ To compare results, such as two options or two methods, draw them into one axes.
 figure keeps one legend:
 
 ```python
-def cleaned(n_sigma):
-    hampel = fs.clean.Hampel("flow", window="1h", n_sigma=n_sigma, min_scale=1.0)
-    return fs.Pipeline([hampel]).fit(raw).transform(raw)
-
-
-fig = cleaned(3).plot("flow", label="n_sigma=3", window=("2025-01-09", "2025-01-10"))
-cleaned(12).plot("flow", ax=fig.axes[0], label="n_sigma=12", color="#dd6b20", window=("2025-01-09", "2025-01-10"))
+day = ("2025-01-09", "2025-01-10")
+_, strict = fs.Pipeline([fs.clean.Hampel("flow", window="1h", n_sigma=3, min_scale=1.0)]).run_on(raw)
+_, loose = fs.Pipeline([fs.clean.Hampel("flow", window="1h", n_sigma=12, min_scale=1.0)]).run_on(raw)
+fig = strict.plot("flow", label="n_sigma=3", window=day)
+loose.plot("flow", ax=fig.axes[0], label="n_sigma=12", color="#dd6b20", window=day)
 ```
 
 ## 4. Backtests and model time steps

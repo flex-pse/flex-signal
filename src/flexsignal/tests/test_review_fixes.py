@@ -10,11 +10,11 @@ from flexsignal.testing import synthetic
 def test_a_pipeline_with_no_steps_still_reports_progress_once():
     sf = synthetic.plant(periods=20).signal()
     pipe = fs.Pipeline([], name="empty")
-    fit_calls, transform_calls = [], []
+    fit_calls, apply_calls = [], []
     fitted = pipe.fit(sf, progress=lambda f, m: fit_calls.append((f, m)))
-    fitted.transform(sf, progress=lambda f, m: transform_calls.append((f, m)))
+    fitted.apply_to(sf, progress=lambda f, m: apply_calls.append((f, m)))
     assert fit_calls == [(1.0, "fit done")]
-    assert transform_calls == [(1.0, "transform done")]
+    assert apply_calls == [(1.0, "apply done")]
 
 
 @pytest.mark.unit
@@ -23,8 +23,8 @@ def test_progress_with_steps_is_unchanged():
     pipe = fs.Pipeline([fs.clean.Range("flow", min=0)], name="one")
     calls = []
     fitted = pipe.fit(sf, progress=lambda f, m: calls.append((f, m)))
-    fitted.transform(sf, progress=lambda f, m: calls.append((f, m)))
-    assert calls == [(1.0, "fit range"), (1.0, "transform range")]
+    fitted.apply_to(sf, progress=lambda f, m: calls.append((f, m)))
+    assert calls == [(1.0, "fit range"), (1.0, "apply range")]
 
 
 @pytest.mark.component
@@ -53,6 +53,6 @@ def test_a_forecaster_with_exog_fits_on_history_then_forecasts_new_data():
     # Apply: tomorrow's temperature is known, flow isn't.
     new = full.values.loc[: cut + (full.index[1] - full.index[0]) * 72].copy()
     new.loc[new.index > cut, "flow"] = np.nan
-    out = fitted.transform((new, dict(full.units)))
+    out = fitted.apply_to((new, dict(full.units)))
     ahead = out.has_flag(fs.Flag.FORECAST)["flow"]
     assert ahead.sum() == 72 and not out.values["flow"][ahead].isna().any()

@@ -92,7 +92,7 @@ def test_every_released_fitted_pipeline_still_loads_and_runs(version):
     fitted = fs.FittedPipeline.from_payload(payload)
     if version == SCHEMA_VERSION:
         assert fitted.spec_hash == _read(version, "manifest.json")["fitted_hash"]
-    out = fitted.transform(training_data())
+    out = fitted.apply_to(training_data())
     ahead = out.has_flag(fs.Flag.FORECAST)
     assert ahead["flow_cal"].sum() == 24 and ahead["pressure"].sum() == 12
     assert not out.values["flow_cal"][ahead["flow_cal"]].isna().any()

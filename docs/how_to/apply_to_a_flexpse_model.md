@@ -49,7 +49,7 @@ case = synthetic.plant(seed=4).with_spikes("flow", count=6).with_gaps("flow", co
 pipe = fs.Pipeline(name="flow_cleanup")
 pipe.add_step(fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0))
 pipe.add_step(fs.impute.Interpolate("flow", max_gap="1h"))
-clean = fs.run(pipe.spec, case.signal()).signal
+_, clean = pipe.run_on(case.signal())
 ```
 
 ## 3. Line it up with the model's steps

@@ -31,7 +31,7 @@ fill = fs.impute.Tiered(
          "options": {"features": ["pressure"], "fourier": [{"period": "1D"}]}},
     ],
 )
-fitted, out = fs.Pipeline([fill]).fit_transform(raw)
+fitted, out = fs.Pipeline([fill]).run_on(raw)
 counts = out.flag_counts()["flow"]["flags"]
 print(counts)
 assert counts["IMPUTED_SHORT"] == 5 * 2 and counts["IMPUTED_MODEL"] == 3 * 48

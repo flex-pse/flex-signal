@@ -89,7 +89,7 @@ def test_benchmark_scores_match_a_hand_computation():
         masked, hidden = hide_values(
             sf, ["flow"], gap=row.gap, count=3, seed=1000 * g_i
         )
-        filled = fs.Pipeline([imputers[row.imputer]], name="x").fit_transform(masked)
+        filled = fs.Pipeline([imputers[row.imputer]], name="x").run_on(masked)
         where = hidden["flow"].to_numpy()
         truth = sf.values["flow"].to_numpy()[where]
         guess = filled[1].values["flow"].to_numpy()[where]

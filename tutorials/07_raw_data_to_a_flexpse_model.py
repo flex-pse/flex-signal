@@ -143,7 +143,7 @@ def _(build_model, copy, fs, fsp, handoff, pyo, raw):
     pipe.add_step(fs.clean.Stuck("flow", min_duration="1h"))
     pipe.add_step(fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0))
     pipe.add_step(fs.impute.Interpolate("flow", max_gap="3h"))
-    clean = fs.run(pipe.spec, raw).signal
+    _, clean = pipe.run_on(raw)
 
     # 2. Line it up with the model's hourly steps, on the plant's clock.
     grid = fsp.time_grid(SPEC)

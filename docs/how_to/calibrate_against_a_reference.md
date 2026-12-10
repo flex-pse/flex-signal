@@ -7,7 +7,6 @@ works.
 ## 1. Look at when the reference can be trusted
 
 ```python
-import numpy as np
 import flexsignal as fs
 from flexsignal.core import evaluate_condition
 from flexsignal.testing import synthetic
@@ -33,7 +32,7 @@ calibrate = fs.correct.Calibrate(
     fit_when="C == 0 and D == 0 and B > 0",
     model="sklearn:HuberRegressor",      # robust to the odd bad reference value
 )
-fitted, out = fs.Pipeline([calibrate]).fit_transform(raw)
+fitted, out = fs.Pipeline([calibrate]).run_on(raw)
 print(fitted.states[0]["metrics"])
 ```
 
@@ -45,7 +44,7 @@ and a static calibration can't follow it:
 
 ```python
 check = calibrate.model_copy(update={"prefer_reference": False})
-_, predicted = fs.Pipeline([check]).fit_transform(raw)
+_, predicted = fs.Pipeline([check]).run_on(raw)
 residual = (raw.values["B"] - predicted.values["A_clean"])[trusted.to_numpy()]
 print(residual.resample("1D").mean().round(1).tolist())   # a steady trend: drift
 ```
@@ -53,14 +52,12 @@ print(residual.resample("1D").mean().round(1).tolist())   # a steady trend: drif
 A rolling refit follows the drift. The synthetic data knows the true flow, so we can confirm it:
 
 ```python
-def rmse(frame):
-    error = frame.values["A_clean"] - case.underlying["A"]
-    return float(np.sqrt(np.mean(error.to_numpy() ** 2)))
-
 rolling = calibrate.model_copy(update={"refit": fs.correct.RollingRefit(rolling="1D")})
-_, followed = fs.Pipeline([rolling]).fit_transform(raw)
-print(f"static: {rmse(out):.1f}, rolling: {rmse(followed):.1f} m^3/hr")
-assert rmse(followed) < rmse(out)
+_, followed = fs.Pipeline([rolling]).run_on(raw)
+static = fs.eval.metrics(case.underlying["A"], out.values["A_clean"])["rmse"]
+rolling_error = fs.eval.metrics(case.underlying["A"], followed.values["A_clean"])["rmse"]
+print(f"static: {static:.1f}, rolling: {rolling_error:.1f} m^3/hr")
+assert rolling_error < static
 ```
 
 In a spec, the same step is:

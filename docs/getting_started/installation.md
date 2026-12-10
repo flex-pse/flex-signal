@@ -54,7 +54,7 @@ core dependencies. A missing extra is reported by name when a step that needs it
 | `deep` | neuralforecast |
 | `darts`, `sktime` | Adapters to the darts and sktime model zoos |
 | `all` | Every extra above except `tutorials` and `t0` |
-| flex-pse | The latest flex-pse release (0.3.1 today), for `flexsignal.integrations.flexpse` and tutorial 07. Not on PyPI yet, so install it from its git tag (below); `environment.yml` already does |
+| flex-pse | The latest flex-pse release (0.4.1 today), for `flexsignal.integrations.flexpse` and tutorial 07. Not on PyPI yet, so install it from its git tag (below); `environment.yml` already does |
 
 Deep-learning extras pull in PyTorch. For a CPU-only install, put CPU torch in first:
 `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
@@ -66,7 +66,7 @@ the flex-pse how-to guides and tutorial 07 need flex-pse itself. It isn't on PyP
 from its git tag, with HiGHS to solve:
 
 ```bash
-pip install "flex-pse[parameterize,solvers] @ git+https://github.com/flex-pse/flex-pse.git@0.3.1"
+pip install "flex-pse[parameterize,solvers] @ git+https://github.com/flex-pse/flex-pse.git@0.4.1"
 ```
 
 `import flexsignal` never imports flex-pse, pyomo or idaes, so the rest of flex-signal works without it.

@@ -172,6 +172,7 @@ class SyntheticCase:
         title: str | None = None,
         figsize: Any = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Draw every ``with_*`` call: one panel per stream it changed.
 
@@ -185,13 +186,17 @@ class SyntheticCase:
         Args:
             streams: One stream, several, or None for every stream a call
                 changed.
-            window: Draw only ``(start, end)``.
+            window: Draw only ``(start, end)``, or a duration such as ``"24h"``
+                for the end of the data.
             timezone: Show the times in this zone (default: UTC).
             title: The figure's title.
             figsize: The figure's size.
             save: ``"name"`` saves into the figure directory
                 (:func:`flexsignal.viz.configure`), True under ``case_steps``;
                 None saves only with autosave on.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
@@ -205,9 +210,12 @@ class SyntheticCase:
             LINE_SHARE,
             Layer,
             draw_streams,
+            resolve_window,
             step_look,
         )
         from flexsignal.viz.style import COLORS  # noqa: PLC0415
+
+        window = resolve_window(window, self.observed.index)
 
         touched = list(dict.fromkeys(step.stream for step in self.steps))
         streams = self._plot_streams(streams, touched)
@@ -271,6 +279,7 @@ class SyntheticCase:
             title_text=title or "What each with_* call did",
             figsize=figsize,
             save=save,
+            show=show,
             name="case_steps",
         )
 
@@ -286,6 +295,7 @@ class SyntheticCase:
         title: str | None = None,
         figsize: Any = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Score a cleaner's flags against the faults this case injected.
 
@@ -301,17 +311,28 @@ class SyntheticCase:
             flag: The flags that count as flagged (default: every cleaner's).
             kinds: The fault kinds to score. Gaps aren't flagged by cleaners,
                 and drift and steps are corrected rather than removed.
-            window: Draw only ``(start, end)``; the counts are of what is in it.
+            window: Draw only ``(start, end)``, or a duration such as ``"24h"``
+                for the end of the data; the counts are of what is in it.
             timezone: Show the times in this zone.
             title: The figure's title (default, for one stream: the counts).
             figsize: The figure's size.
             save: As in :meth:`plot_steps`; True saves under ``case_detection``.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
         """
-        from flexsignal.viz.draw import Layer, cut, draw_streams  # noqa: PLC0415
+        from flexsignal.viz.draw import (  # noqa: PLC0415
+            Layer,
+            cut,
+            draw_streams,
+            resolve_window,
+        )
         from flexsignal.viz.style import COLORS  # noqa: PLC0415
+
+        window = resolve_window(window, self.observed.index)
 
         sf = getattr(result, "signal", result)
         faulty = {s: self._faults_of(s, kinds) for s in self.observed.columns}
@@ -370,6 +391,7 @@ class SyntheticCase:
             panel_titles=titles,
             figsize=figsize,
             save=save,
+            show=show,
             name="case_detection",
         )
 

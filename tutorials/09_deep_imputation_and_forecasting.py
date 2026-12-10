@@ -53,12 +53,12 @@ def _(fs, synthetic):
     # Two weeks of a plant, from 6 January 2025 (UTC): flow and pressure, with
     # daily and weekly cycles.
     case = synthetic.plant(seed=11, periods=14 * 288)
-    quarter_hourly = fs.run(
-        fs.Pipeline([fs.select.Resample(freq="15min")]).spec, case.signal()
-    ).signal.select(["flow", "pressure"])
-    hourly = fs.run(
-        fs.Pipeline([fs.select.Resample(freq="1h")]).spec, case.signal()
-    ).signal.select(["flow"])
+    _, quarter_hourly = fs.Pipeline([fs.select.Resample(freq="15min")]).run_on(
+        case.signal()
+    )
+    quarter_hourly = quarter_hourly.select(["flow", "pressure"])
+    _, hourly = fs.Pipeline([fs.select.Resample(freq="1h")]).run_on(case.signal())
+    hourly = hourly.select(["flow"])
     return hourly, quarter_hourly
 
 

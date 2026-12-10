@@ -48,7 +48,7 @@ def _marks(sf):
 
 
 def _apply(sf, *steps):
-    return fs.Pipeline(list(steps), name="check").fit(sf).transform(sf)
+    return fs.Pipeline(list(steps), name="check").fit(sf).apply_to(sf)
 
 
 # -- every step keeps the mark ------------------------------------------------
@@ -137,7 +137,7 @@ def test_run_keeps_each_inputs_mark(mark):
     result = fs.run(spec, data, write_outputs=False)
     assert _marks(result.signal) == {"x": mark, "y": other}
     fitted = fs.fit(spec, data)
-    assert _marks(fitted.transform(data)) == {"x": mark, "y": other}
+    assert _marks(fitted.apply_to(data)) == {"x": mark, "y": other}
 
 
 @pytest.mark.unit

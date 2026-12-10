@@ -157,14 +157,20 @@ def save(
     return written
 
 
-def finish(fig: Any, save_as: str | Path | bool | None, default: str) -> Any:
-    """Save a figure as a plot function's ``save=`` asks, and return it.
+def finish(
+    fig: Any, save_as: str | Path | bool | None, default: str, *, show: bool = False
+) -> Any:
+    """Save a figure as a plot function's ``save=`` asks, show it, and return it.
 
     Args:
         fig: The figure.
         save_as: A name saves under it; True saves under ``default``; False
             doesn't save; None saves under ``default`` only with autosave on.
         default: The name made from what the figure shows.
+        show: Call ``plt.show()``, which opens the figure when it is a pyplot
+            one (a script with a window backend; see
+            :func:`~flexsignal.viz.new_figure`). A notebook's figure isn't, and
+            the notebook shows the returned figure itself.
     """
     if save_as is None:
         save_as = _settings.autosave
@@ -172,4 +178,14 @@ def finish(fig: Any, save_as: str | Path | bool | None, default: str) -> Any:
         save(fig, default)
     elif save_as:
         save(fig, save_as)
+    if show:
+        _show(fig)
     return fig
+
+
+def _show(fig: Any) -> None:
+    """Show ``fig`` in a window if pyplot manages it; otherwise leave it."""
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    if getattr(fig, "number", None) in plt.get_fignums():
+        plt.show()

@@ -22,7 +22,6 @@ SUBPACKAGES = [
     "flexsignal.handoff",
     "flexsignal.integrations",
     "flexsignal.integrations.flexpse",
-    "flexsignal.integrations.acquirium",
     "flexsignal.viz",
 ]
 

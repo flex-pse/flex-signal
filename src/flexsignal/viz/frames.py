@@ -18,6 +18,7 @@ from flexsignal.viz.draw import (
     draw_streams,
     name_of,
     near,
+    resolve_window,
     step_label,
     step_layers,
     step_look,
@@ -63,9 +64,28 @@ def _streams(sf: SignalFrame, streams: str | Sequence[str] | None) -> list[str]:
     return streams
 
 
-def _truth(truth: Any, stream: str) -> pd.Series | None:
+def _truth(
+    truth: Any, stream: str, data: Sequence[SignalFrame] = ()
+) -> pd.Series | None:
+    """The reference drawn under ``stream``'s panel, or None.
+
+    ``truth`` is a SignalFrame or DataFrame (matched by stream name), a Series
+    (under every panel), the name of a stream in ``data`` (under every panel),
+    or ``{panel stream: any of those}`` (only under the panels it names).
+    ``data`` is searched in order, so callers put the frame they prefer first.
+    """
     if truth is None:
         return None
+    if isinstance(truth, Mapping):
+        return _truth(truth.get(stream), stream, data)
+    if isinstance(truth, str):
+        for frame in data:
+            if truth in frame:
+                return frame.stream(truth)
+        names = sorted({c for frame in data for c in frame.columns})
+        raise SignalConfigError(
+            f"truth names no stream: {truth!r}; streams are {names}.", field="truth"
+        )
     if isinstance(truth, SignalFrame):
         return truth.stream(stream) if stream in truth else None
     if isinstance(truth, pd.DataFrame):
@@ -73,7 +93,9 @@ def _truth(truth: Any, stream: str) -> pd.Series | None:
     if isinstance(truth, pd.Series):
         return truth
     raise SignalConfigError(
-        f"truth must be a SignalFrame, DataFrame or Series, not {type(truth).__name__}."
+        "truth must be a stream name, {stream: reference}, a SignalFrame, a "
+        f"DataFrame or a Series, not {type(truth).__name__}.",
+        field="truth",
     )
 
 
@@ -196,9 +218,11 @@ def plot_frame(
     ax: Any = None,
     figsize: tuple[float, float] | None = None,
     save: SaveAs = None,
+    show: bool = False,
 ) -> Any:
     """Draw a SignalFrame (see :meth:`flexsignal.SignalFrame.plot`)."""
     streams = _streams(sf, streams)
+    window = resolve_window(window, sf.index)
     layers: list[Layer] = []
     limits = {}
     for stream in streams:
@@ -212,7 +236,7 @@ def plot_frame(
                     color=COLORS["excluded"],
                 )
             )
-        ref = _truth(truth, stream)
+        ref = _truth(truth, stream, [sf])
         if ref is not None:
             layers.append(Layer(stream, ref, label="truth", **TRUTH))
         layers += frame_layers(
@@ -239,14 +263,23 @@ def plot_frame(
         ax=ax,
         figsize=figsize,
         save=save,
+        show=show,
         name=name_of("frame", *streams),
     )
 
 
-def _legend_look(regrid: bool, counts: Mapping[str, int] | None, look) -> dict:
-    """A step's legend marker: a line for a regrid, hollow if it only removed."""
+def _legend_look(
+    regrid: bool, counts: Mapping[str, int] | None, look, drawn: set[str]
+) -> dict:
+    """A step's legend marker, as the step is drawn.
+
+    A line for a regrid, a dashed line for a step drawn as its output line,
+    and otherwise its marker, hollow if it only removed values.
+    """
     if regrid:
         return {}
+    if "line" in drawn:
+        return {"ls": "--", "lw": 1.0}
     only_gone = counts is not None and set(counts) <= {"removed", "excluded"}
     return {
         "marker": look["marker"],
@@ -261,6 +294,64 @@ def _step_head(record: Mapping[str, Any], number: int) -> str:
     return f"{number}. {kind}" + (f" ({name})" if name and name != kind else "")
 
 
+def _maker(
+    stream: str, frames: Sequence[SignalFrame], steps: Sequence[Any]
+) -> tuple[SignalFrame, Any] | None:
+    """The frame before, and the step, that made ``stream`` (None if an input)."""
+    for before, after, step in zip(frames, frames[1:], steps, strict=False):
+        if stream not in before and stream in after:
+            return before, step
+    return None
+
+
+def _fit_layers(
+    stream: str,
+    maker: tuple[SignalFrame, Any] | None,
+    window: Window,
+    timezone: str | None,
+) -> list[Layer]:
+    """The reference values a fitting step used, and the ones it left out."""
+    if maker is None or not hasattr(maker[1], "trusted_rows"):
+        return []
+    before, step = maker
+    reference = getattr(step, "reference", None)
+    if reference not in before:
+        return []
+    values = before.stream(reference)
+    trusted = step.trusted_rows(before).reindex(values.index, fill_value=False)
+    used = values[trusted & values.notna()]
+    left_out = values[~trusted & values.notna()]
+
+    def seen(part: pd.Series) -> int:
+        return int(len(cut(part, window, timezone)))
+
+    layers = []
+    if seen(used):
+        layers.append(
+            Layer(
+                stream,
+                used,
+                label=f"{reference}: fit on ({seen(used)})",
+                kind="marker",
+                color=COLORS["filled"],
+                options={"ms": 3.5, "zorder": 4},
+            )
+        )
+    if seen(left_out):
+        layers.append(
+            Layer(
+                stream,
+                left_out,
+                label=f"{reference}: left out of the fit ({seen(left_out)})",
+                kind="marker",
+                marker="x",
+                color=COLORS["fault"],
+                options={"ms": 4.5, "mew": 1.2, "zorder": 4},
+            )
+        )
+    return layers
+
+
 def plot_trace(
     frames: Sequence[SignalFrame],
     *,
@@ -273,6 +364,8 @@ def plot_trace(
     title: str | None = None,
     figsize: tuple[float, float] | None = None,
     save: SaveAs = None,
+    show: bool = False,
+    steps: Sequence[Any] = (),
 ) -> Any:
     """Draw what each step of a pipeline run did (see ``FittedPipeline.plot_steps``).
 
@@ -284,15 +377,28 @@ def plot_trace(
             (:meth:`~flexsignal.FittedPipeline.trace`).
         name: The pipeline's name.
         streams: Which streams (default: every stream a step changed).
-        truth: A reference with the same stream names, drawn underneath.
-        window: Draw only ``(start, end)``.
+        truth: A reference drawn underneath: a stream name, looked up in the
+            result and then the input; ``{stream: reference}``; or a frame with
+            the same stream names, or a Series.
+        window: Draw only ``(start, end)``, or a duration such as ``"24h"``
+            for the end of the data.
         timezone: Show the times in this zone.
         ylabel: The y label, or ``{stream: label}``.
         title: The figure's title.
         figsize: The figure's size.
         save: See :data:`~flexsignal.viz.draw.SaveAs`.
+        show: Call ``plt.show()`` after drawing, so a script opens the figure
+            in a window and waits until it is closed. A notebook shows the
+            returned figure anyway, so there it does nothing.
+        steps: The pipeline's steps, one per frame after the first. A stream
+            a step made from another (a calibration's output from its
+            ``target``) is drawn with that stream as its input, and a step
+            that fits on some rows (``trusted_rows``, as ``Calibrate`` has)
+            marks the reference values it used and the ones it left out.
     """
     first, result = frames[0], frames[-1]
+    pipeline_steps = list(steps)  # `steps` is reused below
+    window = resolve_window(window, first.index, result.index)
     empty = pd.Series(dtype=float)
 
     def series(frame: SignalFrame, stream: str) -> pd.Series:
@@ -314,30 +420,44 @@ def plot_trace(
     steps: dict[int, list[Layer]] = {}
     counts: dict[int, dict[str, int]] = {}
     regrids: set[int] = set()
+    # How each step is drawn, over the panels: "line", "result" or "marker".
+    drawn_as: dict[int, set[str]] = {}
     limits = {}
     for stream in streams:
-        ref = _truth(truth, stream)
+        ref = _truth(truth, stream, [result, first])
         if ref is not None:
             base.append(Layer(stream, ref, label="truth", **TRUTH))
-        if stream in first:
+        # A stream a step made from another (a calibration's output from its
+        # target) has that stream, before the step, as its input.
+        maker = _maker(stream, frames, pipeline_steps)
+        source = getattr(maker[1], "target", None) if maker else None
+        made_from = None
+        if maker and isinstance(source, str) and source in maker[0]:
+            made_from = maker[0].stream(source)
+        given = first.stream(stream) if stream in first else made_from
+        # An input no step changed is the result line: don't draw it twice.
+        if given is not None and changed(given, result.stream(stream)).any():
             base.append(
                 Layer(
                     stream,
-                    first.stream(stream),
+                    given,
                     label="input",
                     color=COLORS["text"],
                     options={"lw": 0.8, "alpha": 0.7},
                 )
             )
+        # The result on top of every mark, so it is never hidden.
         base.append(
             Layer(
                 stream,
                 result.stream(stream),
                 label="result",
                 color=COLORS["signal"],
-                options={"lw": 1.2},
+                options={"lw": 1.2, "zorder": 6},
             )
         )
+        fit_marks = _fit_layers(stream, maker, window, timezone)
+        base += fit_marks
         for i, (before, after) in enumerate(zip(frames, frames[1:], strict=False)):
             if stream not in after:
                 continue
@@ -361,6 +481,7 @@ def plot_trace(
                 timezone=timezone,
                 excluded=excluded,
                 filled=filled,
+                result=result.stream(stream),
             )
             if drawn.regrid:
                 regrids.add(i)
@@ -369,10 +490,15 @@ def plot_trace(
             if not drawn.counts:
                 continue
             steps.setdefault(i, []).extend(drawn.layers)
+            kind = "result" if drawn.is_result else "line" if drawn.line else "marker"
+            drawn_as.setdefault(i, set()).add(kind)
             total = counts.setdefault(i, {})
             for k, v in drawn.counts.items():
                 total[k] = total.get(k, 0) + v
         limits[stream] = [s for s in (result.stream(stream), ref) if s is not None]
+        if made_from is not None:
+            limits[stream].append(near(made_from, result.stream(stream)))
+        limits[stream] += [near(m.y, result.stream(stream)) for m in fit_marks]
         if stream in first:
             limits[stream].append(near(first.stream(stream), result.stream(stream)))
 
@@ -382,6 +508,10 @@ def plot_trace(
         head = _step_head(record, i + 1)
         text = f"{head}: new time grid" if i in regrids else step_label(head, counts[i])
         look = step_look(i)
+        drawn = drawn_as.get(i, set())
+        if drawn == {"result"}:
+            # Its output is the result line itself: "result" already names it.
+            continue
         # The legend entry, once for the figure, then the step's marks unlabelled.
         layers.append(
             Layer(
@@ -390,7 +520,7 @@ def plot_trace(
                 label=text,
                 kind="legend",
                 color=look["color"],
-                options=_legend_look(i in regrids, counts.get(i), look),
+                options=_legend_look(i in regrids, counts.get(i), look, drawn),
             )
         )
         layers += steps[i]
@@ -405,5 +535,6 @@ def plot_trace(
         ylabel=ylabel,
         figsize=figsize,
         save=save,
+        show=show,
         name=name_of("steps", name),
     )

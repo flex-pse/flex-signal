@@ -90,8 +90,8 @@ def test_reprs_and_transform_progress():
     fitted = pipe.fit(_signal())
     assert repr(fitted) == "FittedPipeline('edges', 2 steps)"
     calls = []
-    fitted.transform(_signal(), progress=lambda f, m: calls.append((f, m)))
-    assert calls == [(0.5, "transform range"), (1.0, "transform interpolate")]
+    fitted.apply_to(_signal(), progress=lambda f, m: calls.append((f, m)))
+    assert calls == [(0.5, "apply range"), (1.0, "apply interpolate")]
 
 
 @pytest.mark.unit

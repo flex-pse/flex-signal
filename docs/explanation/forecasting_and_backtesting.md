@@ -15,7 +15,7 @@ time index on the data's own step. The new rows are:
 - joined by one stream per quantile, e.g. `flow__q10` and `flow__q90`, when `quantiles` is set.
 
 By default the issue time is the last time any target has a value, which is "now" for a live run: a fitted
-pipeline's `transform` forecasts from the newest data it is given. Set `issue_time` to forecast from an earlier
+pipeline's `apply_to` forecasts from the newest data it is given. Set `issue_time` to forecast from an earlier
 time. Target values after the issue time are never used, and in the forecast rows they are replaced.
 
 The data needs a regular time index, and `horizon` and `issue_time` must fall on it. Put an `align` or

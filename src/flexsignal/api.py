@@ -160,7 +160,7 @@ def run(
         A :class:`RunResult`.
     """
     resolved, root = resolve_spec(spec, base_dir, plugins)
-    fitted, signal = Pipeline.from_spec(resolved).fit_transform(
+    fitted, signal = Pipeline.from_spec(resolved).run_on(
         data, base_dir=root, progress=progress
     )
     written = []

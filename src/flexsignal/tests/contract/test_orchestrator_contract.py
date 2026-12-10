@@ -75,8 +75,8 @@ def test_payload_is_json_and_fitted_pipelines_pickle():
     rebuilt = fs.FittedPipeline.from_payload(json.loads(json.dumps(payload)))
     clone = pickle.loads(pickle.dumps(fitted))
     data = {"historian": _data()}
-    assert rebuilt.transform(data).equals(fitted.transform(data))
-    assert clone.transform(data).equals(fitted.transform(data))
+    assert rebuilt.apply_to(data).equals(fitted.apply_to(data))
+    assert clone.apply_to(data).equals(fitted.apply_to(data))
     assert pickle.loads(pickle.dumps(_data())).equals(_data())
 
 

@@ -13,7 +13,7 @@ from flexsignal.testing import synthetic
 case = synthetic.plant(seed=2).with_spikes("flow", count=5).with_spikes("pressure", count=5)
 pipe = fs.Pipeline(name="cleanup")
 pipe.add_step(fs.clean.Hampel(["flow", "pressure"], window="1h", n_sigma=6))
-clean = fs.run(pipe.spec, case.signal()).signal
+_, clean = pipe.run_on(case.signal())
 ```
 
 ## 2. Prepare `X` and `y`

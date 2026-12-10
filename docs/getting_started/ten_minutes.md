@@ -12,7 +12,6 @@ correctly calibrated A.
 flex-signal ships a synthetic version of this problem, with the true flow known, so we can check the answer:
 
 ```python
-import numpy as np
 import flexsignal as fs
 from flexsignal.testing import synthetic
 
@@ -21,11 +20,9 @@ case = case.with_gaps("A", count=6, length=24)   # and some 2-hour dropouts in A
 raw = case.signal()                 # with your own data: fs.SignalFrame.from_frame(df, units=...)
 true_a = case.underlying["A"]
 
-def error(values):
-    """RMSE against the true flow, over the rows that have a value."""
-    return float(np.sqrt(np.nanmean((values - true_a).to_numpy() ** 2)))
-
-print(f"raw A is off by {error(raw.values['A']):.1f} m^3/hr")
+# RMS error against the true flow, over the rows that have a value.
+raw_error = fs.eval.metrics(true_a, raw.values["A"])["rmse"]
+print(f"raw A is off by {raw_error:.1f} m^3/hr")
 ```
 
 ## 2. The pipeline
@@ -65,12 +62,13 @@ the rows where B reads high or reads 0 would drag the fit off.
 ## 3. Fit and run
 
 ```python
-fitted, clean = pipe.fit_transform(raw)
+fitted, clean = pipe.run_on(raw)
 
-print(f"A_clean is off by {error(clean.values['A_clean']):.2f} m^3/hr")
+clean_error = fs.eval.metrics(true_a, clean.values["A_clean"])["rmse"]
+print(f"A_clean is off by {clean_error:.2f} m^3/hr")
 print(clean.flag_counts()["A_clean"]["flags"])
 print(fitted.states[1]["metrics"])          # how well the calibration fitted
-assert error(clean.values["A_clean"]) < 1.5
+assert clean_error < 1.5
 assert clean.values["A_clean"].notna().all()
 ```
 
@@ -87,7 +85,7 @@ Apply it to next week's data without refitting:
 
 ```python
 fitted.save("a_cleanup", overwrite=True)
-again = fs.FittedPipeline.load("a_cleanup").transform(raw)
+again = fs.FittedPipeline.load("a_cleanup").apply_to(raw)
 assert again.equals(clean)
 ```
 

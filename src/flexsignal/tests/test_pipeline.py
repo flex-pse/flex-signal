@@ -42,9 +42,9 @@ def cleaning_pipeline():
 def test_python_and_json_pipelines_give_bit_identical_output():
     sf = faulty_case().signal()
     pipe = cleaning_pipeline()
-    from_python = pipe.fit(sf).transform(sf)
+    from_python = pipe.fit(sf).apply_to(sf)
     text = json.dumps(fs.dump_spec(pipe.spec))
-    from_json = fs.Pipeline.from_spec(text).fit(sf).transform(sf)
+    from_json = fs.Pipeline.from_spec(text).fit(sf).apply_to(sf)
     assert from_python.equals(from_json)
     assert from_python.values.equals(from_json.values)
     assert from_python.flags.equals(from_json.flags)
@@ -85,7 +85,7 @@ def test_fitted_state_is_reused_on_new_data():
     tukey_index = [s.kind for s in fitted.spec.steps].index("tukey")
     fences = fitted.states[tukey_index]["fences"]["pressure"]
     other = faulty_case(seed=8).signal()
-    out = fitted.transform(other)
+    out = fitted.apply_to(other)
     pressure = other.values["pressure"]
     expected = (pressure < fences[0]) | (pressure > fences[1])
     flagged = (out.flags["pressure"] & int(Flag.OUTLIER)) != 0
@@ -99,12 +99,10 @@ def test_save_load_and_payload_round_trip(tmp_path):
     fitted.save(tmp_path / "saved")
     loaded = fs.FittedPipeline.load(tmp_path / "saved")
     assert loaded.spec == fitted.spec and loaded.states == fitted.states
-    assert loaded.transform(sf).equals(fitted.transform(sf))
+    assert loaded.apply_to(sf).equals(fitted.apply_to(sf))
     payload = json.loads(json.dumps(fitted.to_payload()))
     assert (
-        fs.FittedPipeline.from_payload(payload)
-        .transform(sf)
-        .equals(fitted.transform(sf))
+        fs.FittedPipeline.from_payload(payload).apply_to(sf).equals(fitted.apply_to(sf))
     )
     with pytest.raises(SignalConfigError, match="overwrite"):
         fitted.save(tmp_path / "saved")
@@ -252,3 +250,16 @@ def test_add_step_builds_the_same_spec_as_a_list():
     with pytest.raises(ValueError, match="unknown step kind"):
         added.add_step({"kind": "no_such_step"})
     assert added.spec == from_list.spec
+
+
+@pytest.mark.unit
+def test_old_names_warn_and_match_the_new_ones():
+    sf = synthetic.plant(periods=50).signal()
+    pipe = fs.Pipeline([fs.clean.Range("flow", min=0)], name="renamed")
+    fitted, out = pipe.run_on(sf)
+    with pytest.deprecated_call(match=r"Pipeline\.fit_transform .* Pipeline\.run_on"):
+        old_fitted, old_out = pipe.fit_transform(sf)
+    assert old_fitted.states == fitted.states and old_out.equals(out)
+    with pytest.deprecated_call(match=r"FittedPipeline\.apply_to.*0\.2\.0"):
+        again = fitted.transform(sf)
+    assert again.equals(fitted.apply_to(sf))

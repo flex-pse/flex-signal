@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -87,6 +88,34 @@ def style(ax: Any, ylabel: str | None = None) -> Any:
     return ax
 
 
+_FILE_BACKENDS = {"agg", "cairo", "pdf", "pgf", "ps", "svg", "template"}
+"""matplotlib backends that only write files: no window to show a figure in."""
+
+
+def _in_notebook() -> bool:
+    """Whether this runs in a notebook, which shows a cell's figure itself."""
+    marimo = sys.modules.get("marimo")
+    if marimo is not None and getattr(marimo, "running_in_notebook", None):
+        try:
+            if marimo.running_in_notebook():
+                return True
+        except Exception:  # noqa: BLE001  (an old marimo: not a notebook)
+            pass
+    ipython = sys.modules.get("IPython")
+    shell = ipython.get_ipython() if ipython is not None else None
+    return shell is not None and getattr(shell, "kernel", None) is not None
+
+
+def _for_pyplot() -> bool:
+    """Whether to make pyplot figures: a script with a window backend."""
+    if _in_notebook():
+        return False
+    import matplotlib  # noqa: PLC0415
+
+    backend = matplotlib.get_backend().lower()
+    return backend not in _FILE_BACKENDS and "inline" not in backend
+
+
 def new_figure(
     rows: int = 1,
     cols: int = 1,
@@ -96,9 +125,11 @@ def new_figure(
 ) -> tuple[Any, Any]:
     """Make a figure and its axes, already styled.
 
-    The figure is a plain :class:`matplotlib.figure.Figure`, not a pyplot one:
-    it is never left open in pyplot and needs no GUI backend, and a notebook
-    shows it when it is a cell's result.
+    In a script with a window backend, the figure is a pyplot one, so
+    ``plt.show()`` opens it as usual. In a notebook (Jupyter, marimo) or with a
+    file-only backend such as ``Agg``, it is a plain
+    :class:`matplotlib.figure.Figure`: a notebook shows it when it is a cell's
+    result, once, and it is never left open in pyplot.
 
     Args:
         rows: Rows of axes.
@@ -111,11 +142,19 @@ def new_figure(
         ``(figure, axes)``: one axes, or an array of them.
     """
     require_mpl()
-    from matplotlib.figure import Figure  # noqa: PLC0415
+    size = figsize or (9, 0.5 + 2.4 * rows)
+    fig = None
+    if _for_pyplot():
+        import matplotlib.pyplot as plt  # noqa: PLC0415
 
-    fig = Figure(
-        figsize=figsize or (9, 0.5 + 2.4 * rows), dpi=DPI, layout="constrained"
-    )
+        try:
+            fig = plt.figure(figsize=size, dpi=DPI, layout="constrained")
+        except Exception:  # noqa: BLE001  (a broken GUI, e.g. Tk: draw anyway)
+            fig = None
+    if fig is None:
+        from matplotlib.figure import Figure  # noqa: PLC0415
+
+        fig = Figure(figsize=size, dpi=DPI, layout="constrained")
     axes = fig.subplots(rows, cols, squeeze=True, **subplots)
     for ax in flat(axes):
         style(ax)

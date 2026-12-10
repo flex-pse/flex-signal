@@ -153,7 +153,7 @@ def test_runs_from_python_and_json_identically_and_saves(weights, tmp_path):
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved)
-    pd.testing.assert_frame_equal(loaded.transform(sf).values, out.values)
+    pd.testing.assert_frame_equal(loaded.apply_to(sf).values, out.values)
 
 
 @pytest.mark.integration
@@ -231,7 +231,7 @@ def test_t0_forecasts_saves_and_repeats(t0_weights, tmp_path):
     assert (lo <= mid).all() and (mid <= hi).all() and (hi > lo).any()
     assert 40 < mid.mean() < 160
     loaded = fs.FittedPipeline.load(first.fitted.save(tmp_path / "fitted"))
-    pd.testing.assert_frame_equal(loaded.transform(sf).values, out.values)
+    pd.testing.assert_frame_equal(loaded.apply_to(sf).values, out.values)
 
 
 @pytest.mark.integration

@@ -51,7 +51,8 @@ CI enforces most of these rules.
   - flex-pse imports flex-signal, never the reverse at import time.
   - Only `flexsignal.integrations.flexpse` may import flex-pse (`flexcore`, `flexops`, `flexparameterize`),
     `pyomo` or `idaes`, and it does so lazily, inside functions.
-  - Only `flexsignal.integrations.acquirium` may import `acquirium` or `polars`.
+  - Nothing imports `acquirium` or `polars`: flex-orchestrator reads and stores Acquirium data and hands
+    flex-signal pandas data or SignalFrames.
   - Optional backends (torch, PyPOTS, ...) are imported lazily as well.
   - `lint-imports` checks all of this, and a unit test checks that `import flexsignal` stays light.
 - **Errors say what to do.** Every error subclasses the flex-signal error hierarchy. Its message says what was

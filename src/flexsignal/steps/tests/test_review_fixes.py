@@ -93,8 +93,8 @@ def test_a_fitted_forecaster_runs_again_on_its_own_output():
     step = fs.forecast.Persistence(
         "y", horizon="2h", quantiles=[0.1, 0.9], issue_time=issue
     )
-    fitted, first = fs.Pipeline([step], name="q").fit_transform(sf)
-    again = fitted.transform(first)  # y__q10 / y__q90 hold only forecast values
+    fitted, first = fs.Pipeline([step], name="q").run_on(sf)
+    again = fitted.apply_to(first)  # y__q10 / y__q90 hold only forecast values
     assert again.values.equals(first.values)
     assert again.flags.equals(first.flags)
 
@@ -135,7 +135,7 @@ def _offline_target(seed=0):
 def test_calibrate_in_map_mode_fits_where_the_target_is_missing_but_not_an_input():
     sf = _offline_target()
     step = fs.correct.Calibrate(target="A", reference="B", features=["x"])
-    fitted, out = fs.Pipeline([step], name="c").fit_transform(sf)
+    fitted, out = fs.Pipeline([step], name="c").run_on(sf)
     assert fitted.states[0]["metrics"]["rows"] == 100
     assert np.allclose(
         out.values["A_clean"], 2 * sf.values["x"] + 1, equal_nan=False, atol=1e-6

@@ -235,6 +235,18 @@ class Calibrate(StepSpec):
             )
         return trusted
 
+    def trusted_rows(self, sf: SignalFrame) -> pd.Series:
+        """Where the reference is trusted: it has a value and ``fit_when`` holds.
+
+        These are the rows the model is fitted on (with a rolling refit, the
+        ones in each window), and, with ``prefer_reference``, the rows that take
+        the reference's own value. ``plot_steps`` marks them.
+
+        Args:
+            sf: The data as this step sees it.
+        """
+        return pd.Series(self._trusted(sf), index=sf.index, name=self.reference)
+
     def _fit_rows(self, sf: SignalFrame, rows: np.ndarray) -> dict[str, Any]:
         values = sf.values.loc[rows]
         inputs = self._inputs()

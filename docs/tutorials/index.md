@@ -84,8 +84,8 @@ by mistake, and how close a corrected or filled value is to the truth.
       <td><a href="12_scheduling_a_biogas_digester.html">Scheduling a biogas digester</a></td>
       <td>From raw digester data to a scheduled day: cleaning and 15-minute steps, calibrating a gas meter
         against lab checks, an ARIMA surrogate from <code>fit_data</code>, a feed forecast, and a flex-pse
-        feed-tank-digester-CHP model under a time-of-use tariff, baseline against schedule (needs flex-pse with
-        the ARIMA surrogate: flex-pse <code>main</code>, the next release after 0.3.1)</td>
+        feed-tank-digester-CHP model under a time-of-use tariff, baseline against schedule (needs flex-pse 0.4
+        or later, for the ARIMA surrogate)</td>
     </tr>
   </tbody>
 </table>

@@ -38,9 +38,9 @@ It is now `fs.clean.PlantDespike`, with validated options:
 
 ```python
 case = synthetic.plant(seed=3).with_spikes("flow", count=8)
-result = fs.run(fs.Pipeline([fs.clean.PlantDespike("flow", window="3h")]).spec, case.signal())
+_, cleaned = fs.Pipeline([fs.clean.PlantDespike("flow", window="3h")]).run_on(case.signal())
 
-caught = result.signal.has_flag(fs.Flag.OUTLIER)["flow"]
+caught = cleaned.has_flag(fs.Flag.OUTLIER)["flow"]
 spikes = case.fault_mask("spike", "flow")
 print(f"caught {int((caught & spikes).sum())} of {int(spikes.sum())} spikes, "
       f"{int((caught & ~spikes).sum())} false alarms")
@@ -179,7 +179,7 @@ from pathlib import Path
 folder = Path(tempfile.mkdtemp()) / "my_methods"
 result.fitted.save(folder)
 reloaded = fs.FittedPipeline.load(folder)
-again = reloaded.transform(data.signal())
+again = reloaded.apply_to(data.signal())
 assert again.values.equals(result.signal.values)
 ```
 

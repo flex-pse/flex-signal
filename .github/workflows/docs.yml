@@ -26,14 +26,14 @@ jobs:
       - run: pip install -e ".[dev,docs,tutorials,pypots,foundation]"
       # Tutorial 07 builds and solves a flex-pse model: the latest flex-pse
       # release, with HiGHS, pinned by git tag as in ci.yml.
-      - run: pip install "flex-pse[parameterize,solvers] @ git+https://github.com/flex-pse/flex-pse.git@0.3.1"
+      - run: pip install "flex-pse[parameterize,solvers] @ git+https://github.com/flex-pse/flex-pse.git@0.4.1"
       # Run each marimo tutorial and save it, with its outputs, as a static page.
       # conf.py copies the pages into the site as tutorials/NN_name.html. A
       # tutorial that raises fails the export, and so the docs build.
       #
       # A tutorial marked "# docs-page: prerendered" needs something this job
-      # can't install yet (tutorial 12: flex-pse's ARIMA surrogate, on flex-pse
-      # main only). When one of its "# needs-module:" modules is missing, its
+      # can't install (tutorial 12 needs flex-pse 0.4 or later, for its ARIMA
+      # surrogate). When one of its "# needs-module:" modules is missing, its
       # page is the committed local render in docs/tutorials/prerendered/.
       - name: Export tutorials
         env:

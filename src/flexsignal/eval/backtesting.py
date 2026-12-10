@@ -81,6 +81,7 @@ class BacktestResult:
         figsize: tuple[float, float] | None = None,
         legend_loc: str | None = "right",
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Draw every fold's forecasts against what happened.
 
@@ -105,6 +106,9 @@ class BacktestResult:
             save: ``"name"`` saves into the figure directory
                 (:func:`flexsignal.viz.configure`), True under
                 ``backtest_<stream>``; None saves only with autosave on.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
@@ -127,6 +131,7 @@ class BacktestResult:
             figsize=figsize,
             legend_loc=legend_loc,
             save=save,
+            show=show,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -323,9 +328,7 @@ def backtest(
     # The data as the forecast step sees it (cleaned, on its grid), from all of
     # the data: it sets the issue times and is what each forecast is scored on.
     before = single.model_copy(update={"steps": single.steps[:position]})
-    reference = (
-        Pipeline.from_spec(before).fit_transform(data_sf)[1] if position else data_sf
-    )
+    reference = Pipeline.from_spec(before).run_on(data_sf)[1] if position else data_sf
     times = _issue_times(reference, main, folds, step_every)
     # Streams known ahead stay visible after each issue time: the exog of every
     # method compared. A step can't take its own target as exog, and compared
@@ -343,7 +346,7 @@ def backtest(
             steps = list(single.steps)
             steps[position] = step
             pipe = Pipeline.from_spec(single.model_copy(update={"steps": tuple(steps)}))
-            _, result = pipe.fit_transform(fold_sf)
+            _, result = pipe.run_on(fold_sf)
             for stream in main.streams:
                 rows = result.has_flag(Flag.FORECAST)[stream].to_numpy() & (
                     result.index > issue

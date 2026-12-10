@@ -3,7 +3,7 @@
 A :class:`Pipeline` wraps a :class:`~flexsignal.spec.SignalSpec`. Fitting runs
 the steps in order on training data. Each step's :meth:`fit` sees the data as the
 earlier steps left it, and returns a JSON-able state. A :class:`FittedPipeline`
-is the spec plus those states. It transforms new data, reports what it did, and
+is the spec plus those states. It applies them to new data, reports what it did, and
 saves itself as plain JSON, so no pickle is involved.
 
 Every step's effect is recorded in the output frame's ``history``. The pipeline
@@ -14,6 +14,7 @@ have to write it themselves.
 from __future__ import annotations
 
 import json
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from importlib.metadata import version as _dist_version
 from pathlib import Path
@@ -289,6 +290,15 @@ def resolve_spec(
     return load_spec(spec, base_dir=root), root
 
 
+def _renamed(old: str, new: str) -> None:
+    """Warn that ``old`` was renamed to ``new`` and goes in 0.2.0."""
+    warnings.warn(
+        f"{old} was renamed to {new}; {old} will be removed in flex-signal 0.2.0.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 class Pipeline:
     """An unfitted pipeline: a spec you can fit.
 
@@ -398,6 +408,30 @@ class Pipeline:
         fitted, _ = self._fit(data, base_dir, progress, run_last_forecast=False)
         return fitted
 
+    def run_on(
+        self,
+        data: DataLike = None,
+        *,
+        base_dir: str | Path | None = None,
+        progress: Progress | None = None,
+    ) -> tuple[FittedPipeline, SignalFrame]:
+        """Run every step on ``data``, fitting the ones that learn from it.
+
+        Steps that learn something, such as a calibration's coefficients, learn it
+        from ``data``. Rule-based steps, such as a mask, just apply.
+
+        Args:
+            data: The data (see :func:`~flexsignal.pipeline.bind_inputs`).
+            base_dir: Directory for relative input file paths.
+            progress: Called as ``progress(fraction, message)`` after each step
+                (once, with 1.0, if there are no steps).
+
+        Returns:
+            ``(fitted, result)``: the fitted pipeline, to apply to new data with
+            :meth:`FittedPipeline.apply_to` or save, and ``data`` after every step.
+        """
+        return self._fit(data, base_dir, progress, run_last_forecast=True)
+
     def fit_transform(
         self,
         data: DataLike = None,
@@ -405,8 +439,9 @@ class Pipeline:
         base_dir: str | Path | None = None,
         progress: Progress | None = None,
     ) -> tuple[FittedPipeline, SignalFrame]:
-        """Fit every step; return the fitted pipeline and transformed training data."""
-        return self._fit(data, base_dir, progress, run_last_forecast=True)
+        """Deprecated: use :meth:`run_on`, which this calls. Removed in 0.2.0."""
+        _renamed("Pipeline.fit_transform", "Pipeline.run_on")
+        return self.run_on(data, base_dir=base_dir, progress=progress)
 
     def plot_steps(
         self,
@@ -421,6 +456,7 @@ class Pipeline:
         title: str | None = None,
         figsize: tuple[float, float] | None = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Fit the pipeline on ``data``, then draw what each step did to it.
 
@@ -438,6 +474,7 @@ class Pipeline:
             title=title,
             figsize=figsize,
             save=save,
+            show=show,
         )
 
     def _fit(
@@ -506,14 +543,14 @@ class FittedPipeline:
         """Show the name and step count."""
         return f"FittedPipeline({self.spec.name!r}, {len(self.spec.steps)} steps)"
 
-    def transform(
+    def apply_to(
         self,
         data: DataLike = None,
         *,
         base_dir: str | Path | None = None,
         progress: Progress | None = None,
     ) -> SignalFrame:
-        """Apply the fitted steps to new data.
+        """Apply the fitted steps to new data, reusing what they learned.
 
         Args:
             data: The data (see :func:`~flexsignal.pipeline.bind_inputs`).
@@ -531,7 +568,7 @@ class FittedPipeline:
     ) -> list[SignalFrame]:
         """Apply the fitted steps and keep the frame after every one of them.
 
-        It is :meth:`transform`, but the intermediate frames are kept, so you can
+        It is :meth:`apply_to`, but the intermediate frames are kept, so you can
         see what each step did (:meth:`plot_steps` draws them).
 
         Args:
@@ -540,7 +577,7 @@ class FittedPipeline:
 
         Returns:
             The input and then the frame after each step, ``len(spec.steps) + 1``
-            frames in all. The last is what :meth:`transform` returns.
+            frames in all. The last is what :meth:`apply_to` returns.
         """
         return self._run(data, base_dir=base_dir)
 
@@ -557,6 +594,7 @@ class FittedPipeline:
         title: str | None = None,
         figsize: tuple[float, float] | None = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Draw what each step did, one panel per stream it changed.
 
@@ -568,12 +606,18 @@ class FittedPipeline:
         (``pip install flex-signal[viz]``).
 
         Args:
-            data: The data to run the pipeline on.
+            data: The data to run the pipeline on. It can be the result of
+                :meth:`apply_to` (or ``run_on``): the streams the steps make,
+                e.g. ``A_clean``, are left out and made again.
             streams: One stream, several, or None for every stream a step
                 changed.
-            truth: A reference with the same stream names (e.g. a synthetic
-                case's ``clean`` data), drawn underneath.
-            window: Draw only ``(start, end)``.
+            truth: A reference drawn underneath: the name of a stream in the
+                data, e.g. ``"B"`` (from the result, else the input; under every
+                panel), ``{stream: reference}`` (under the panels it names, e.g.
+                ``{"A_clean": "B"}``), or a frame with the same stream names
+                (e.g. a synthetic case's ``clean`` data), or a Series.
+            window: Draw only ``(start, end)``, or a duration such as ``"24h"``
+                for the last 24 hours of the data.
             timezone: Show the times in this zone (default: UTC).
             base_dir: Directory for relative input file paths.
             ylabel: The y label, or ``{stream: label}`` (default: the stream
@@ -583,6 +627,9 @@ class FittedPipeline:
             save: ``"name"`` saves into the figure directory
                 (:func:`flexsignal.viz.configure`), True under
                 ``steps_<pipeline name>``; None saves only with autosave on.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
@@ -598,7 +645,7 @@ class FittedPipeline:
         from flexsignal.viz.frames import plot_trace  # noqa: PLC0415
 
         return plot_trace(
-            self.trace(data, base_dir=base_dir),
+            self._run(data, base_dir=base_dir, drop_made=True),
             name=self.spec.name or "pipeline",
             streams=streams,
             truth=truth,
@@ -608,6 +655,8 @@ class FittedPipeline:
             title=title,
             figsize=figsize,
             save=save,
+            show=show,
+            steps=self.spec.steps,
         )
 
     def _run(
@@ -616,8 +665,16 @@ class FittedPipeline:
         *,
         base_dir: str | Path | None = None,
         progress: Progress | None = None,
+        drop_made: bool = False,
     ) -> list[SignalFrame]:
         sf = bind_inputs(self.spec, data, base_dir=base_dir)
+        if drop_made:
+            # Plotting the result of a run reruns the pipeline on it: leave out
+            # the streams the steps make, so they are made again, not refused.
+            made = self._made_streams()
+            keep = [c for c in sf.columns if c not in made]
+            if len(keep) < len(sf.columns):
+                sf = sf.select(keep)
         frames = [sf]
         n = len(self.spec.steps)
         for i, (step, state) in enumerate(
@@ -627,10 +684,29 @@ class FittedPipeline:
             sf = after.with_record(step_record(i, step, sf, after, self.spec_hash))
             frames.append(sf)
             if progress is not None:
-                progress((i + 1) / n, f"transform {step.kind}")
+                progress((i + 1) / n, f"apply {step.kind}")
         if progress is not None and n == 0:
-            progress(1.0, "transform done")
+            progress(1.0, "apply done")
         return frames
+
+    def _made_streams(self) -> set[str]:
+        """The streams the steps added during fitting (from the fit report)."""
+        return {
+            name
+            for record in self.fit_report.get("steps", [])
+            for name in record.get("streams_added", [])
+        }
+
+    def transform(
+        self,
+        data: DataLike = None,
+        *,
+        base_dir: str | Path | None = None,
+        progress: Progress | None = None,
+    ) -> SignalFrame:
+        """Deprecated: use :meth:`apply_to`, which this calls. Removed in 0.2.0."""
+        _renamed("FittedPipeline.transform", "FittedPipeline.apply_to")
+        return self.apply_to(data, base_dir=base_dir, progress=progress)
 
     def report(self, result: SignalFrame | None = None) -> dict[str, Any]:
         """Summarize the pipeline and, optionally, one result, as a JSON-able dict.

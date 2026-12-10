@@ -28,7 +28,40 @@ is described in [Stability and deprecation](https://flex-pse.github.io/flex-sign
     under a name made from what it shows.
   - `viz.COLORS`, `viz.style`, `viz.new_figure`, `viz.time_axis` and `viz.wall_clock` give figures you draw
     yourself the same look.
-- **`FittedPipeline.trace(data)`**: `transform`, keeping the frame after every step.
+- **`FittedPipeline.trace(data)`**: `apply_to`, keeping the frame after every step.
+- **`plot_steps` shows what a calibration was made from.** Its output's panel draws the target before calibrating as
+  the input, marks the reference values the fit used and the ones `fit_when` left out (new `Calibrate.trusted_rows`),
+  and no longer draws a second, dashed copy of the result, nor a legend entry for it. The result is drawn on top of
+  every mark, an input no step changed isn't drawn, and a step drawn as a line has a line in the legend.
+- **Plots open in a script: `show=True`, or `plt.show()`.** Every `plot` and `plot_steps` takes `show=True`, which calls
+  `plt.show()` for you. In a script with a window backend, figures are pyplot figures, so `plt.show()` shows them; in a notebook or with `Agg` they stay plain figures, shown once and never left open. If the
+  window backend is broken (e.g. Tk), plots fall back to plain figures, so `save=` still works.
+- **Condition errors say how to write a stream name with spaces**: in backticks, e.g. `` `Total flow` > 0 ``.
+- **Plot `truth=` can name a stream, and `window=` can be a duration.** `truth="B"` draws stream B of the data
+  under every panel, and `truth={"A_clean": "B"}` under the panels it names. `window="24h"` draws the last 24
+  hours of the data, as `fs.select.Window(last=...)` keeps them. Both work in every `plot` and `plot_steps`.
+- **`fitted.plot_steps(out, ...)` takes the result of a run.** The streams the steps made (e.g. `A_clean`)
+  are left out of the data and made again, instead of failing with "already exists". `apply_to` still
+  refuses to overwrite them.
+
+### Changed
+
+- Tested against flex-pse **0.4.1** (was 0.3.1): `environment.yml`, CI and the docs build pin its git tag. Its ARIMA
+  surrogate means tutorial 12 now runs in CI instead of being allowed to skip.
+- Renamed `Pipeline.fit_transform(data)` to `Pipeline.run_on(data)` and `FittedPipeline.transform(data)` to
+  `FittedPipeline.apply_to(data)`, so each name says what the call does to the data it is given. Progress
+  messages from `apply_to` now read `"apply <kind>"`. Steps keep `fit` and `transform`.
+
+### Deprecated
+
+- `Pipeline.fit_transform` and `FittedPipeline.transform` still work and give the same results, but warn with a
+  `DeprecationWarning`. They will be removed in 0.2.0; use `run_on` and `apply_to`.
+
+### Removed
+
+- The `flexsignal.integrations.acquirium` placeholder. flex-orchestrator reads and stores Acquirium data and passes
+  flex-signal pandas data or SignalFrames, so flex-signal will not get its own Acquirium integration. `lint-imports`
+  now forbids importing `acquirium` or `polars` anywhere in the package.
 
 ## [0.1.0] - unreleased
 
@@ -165,4 +198,4 @@ from JSON specs, and hand the result to flex-pse models and flex-orchestrator st
 
 - skforecast, statsforecast and mlforecast adapters: they require `pandas<3`, and flex-signal and flex-pse require
   pandas 3.
-- Acquirium sources, sinks and apps.
+- Acquirium sources, sinks and apps: flex-orchestrator handles Acquirium data.

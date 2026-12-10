@@ -116,7 +116,7 @@ def test_registered_methods_run_from_json_like_python_and_save(plugin, tmp_path)
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved, plugins=[PLUGIN])
-    again = loaded.transform(sf)
+    again = loaded.apply_to(sf)
     pd.testing.assert_frame_equal(again.values, out.values)
     state = json.loads((saved / "fitted" / "00_TestDespike.json").read_text())
     assert set(state["streams"]["flow"]) == {"median", "spread"}

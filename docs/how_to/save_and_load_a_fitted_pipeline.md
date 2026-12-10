@@ -49,11 +49,11 @@ release that reads the same format version. Saving into a directory that already
 ```python
 loaded = fs.FittedPipeline.load("artifacts/pressure_fences")
 new_week = synthetic.plant(seed=2).with_out_of_range("pressure", count=3, value=50.0).signal()
-cleaned = loaded.transform(new_week)
+cleaned = loaded.apply_to(new_week)
 print(cleaned.flag_counts()["pressure"]["flags"])     # {'OUTLIER': 3}
 ```
 
-`transform` reuses the fences learned from the training week. It doesn't recompute them on the new data.
+`apply_to` reuses the fences learned from the training week. It doesn't recompute them on the new data.
 
 ## Store it somewhere other than a directory
 
@@ -73,7 +73,7 @@ import json
 payload = fitted.to_payload()
 text = json.dumps(payload)                       # store this anywhere
 restored = fs.FittedPipeline.from_payload(json.loads(text))
-assert restored.transform(new_week).equals(cleaned)
+assert restored.apply_to(new_week).equals(cleaned)
 ```
 
 `from_payload` checks the stored spec against its recorded hash. If they don't match, it refuses to load,

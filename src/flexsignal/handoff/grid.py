@@ -105,6 +105,7 @@ class GridValues:
         ax: Any = None,
         figsize: tuple[float, float] | None = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Draw the values as the model holds them: one step per time step.
 
@@ -129,6 +130,9 @@ class GridValues:
             save: ``"name"`` saves into the figure directory
                 (:func:`flexsignal.viz.configure`), True under
                 ``grid_<columns>``; None saves only with autosave on.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
@@ -191,7 +195,7 @@ class GridValues:
             axes[-1].set_xlabel("time step")
         from flexsignal.viz.saving import finish  # noqa: PLC0415
 
-        return finish(fig, save, name_of("grid", *columns))
+        return finish(fig, save, name_of("grid", *columns), show=show)
 
     def to_overrides(
         self, rename: Mapping[str, str] | None = None, *, strict: bool = False

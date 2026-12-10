@@ -690,6 +690,7 @@ class SignalFrame:
         ax: Any = None,
         figsize: tuple[float, float] | None = None,
         save: Any = None,
+        show: bool = False,
     ) -> Any:
         """Draw the streams and their flags, one panel per stream.
 
@@ -701,11 +702,15 @@ class SignalFrame:
         Args:
             streams: One stream, several, or None for all (quantile streams are
                 drawn with their forecast).
-            truth: A reference with the same stream names, drawn underneath.
+            truth: A reference drawn underneath: the name of a stream in this
+                frame (under every panel), ``{stream: reference}`` (under the
+                panels it names), or a frame with the same stream names, or a
+                Series.
             shade: A boolean Series: shade the times it is True, e.g.
                 ``sf.values["pump_on"] == 0``.
             shade_label: The legend label of ``shade``.
-            window: Draw only ``(start, end)``. The legend counts what is in it.
+            window: Draw only ``(start, end)``, or a duration such as ``"24h"``
+                for the end of the data. The legend counts what is in it.
             timezone: Show the times in this zone (default: UTC, as stored).
             label: The legend label of the values (default: the stream). With a
                 forecast, the forecast's label.
@@ -721,6 +726,9 @@ class SignalFrame:
             save: ``"name"`` saves into the figure directory
                 (:func:`flexsignal.viz.configure`), True under a name made from
                 the streams, False never; None saves only with autosave on.
+            show: Call ``plt.show()`` after drawing, so a script opens the figure
+                in a window and waits until it is closed. A notebook shows the
+                returned figure anyway, so there it does nothing.
 
         Returns:
             The matplotlib figure.
@@ -746,6 +754,7 @@ class SignalFrame:
             ax=ax,
             figsize=figsize,
             save=save,
+            show=show,
         )
 
     def equals(self, other: object) -> bool:

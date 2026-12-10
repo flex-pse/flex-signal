@@ -102,7 +102,7 @@ def _gap_error(out, case):
 )
 def test_model_imputers_fill_every_gap_accurately(step, limit):
     case = _gappy()
-    fitted, out = fs.Pipeline([step]).fit_transform(case.signal())
+    fitted, out = fs.Pipeline([step]).run_on(case.signal())
     assert _gap_error(out, case) < limit
     gaps = case.fault_mask("gap", "flow").to_numpy()
     assert np.all(
@@ -114,7 +114,7 @@ def test_model_imputers_fill_every_gap_accurately(step, limit):
         out.values["flow"].to_numpy()[kept], case.observed["flow"].to_numpy()[kept]
     )
     # The fitted state is JSON and reproduces the result.
-    again = fs.FittedPipeline.from_payload(fitted.to_payload()).transform(case.signal())
+    again = fs.FittedPipeline.from_payload(fitted.to_payload()).apply_to(case.signal())
     assert again.equals(out)
 
 
@@ -156,7 +156,7 @@ def test_tiered_routes_gaps_by_length():
             },
         ],
     )
-    fitted, out = fs.Pipeline([step]).fit_transform(case.signal())
+    fitted, out = fs.Pipeline([step]).run_on(case.signal())
     flags = out.flags["flow"].to_numpy()
     short = (flags & int(Flag.IMPUTED_SHORT)) != 0
     model = (flags & int(Flag.IMPUTED_MODEL)) != 0

@@ -15,7 +15,7 @@ on:
 env:
   # The latest flex-pse release. flex-pse isn't on PyPI, so it is
   # pinned by git tag here and in environment.yml; bump both together.
-  FLEXPSE_REF: "0.3.1"
+  FLEXPSE_REF: "0.4.1"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,9 +46,8 @@ jobs:
   # Every tier, with every optional backend ([all]) and flex-pse installed, on
   # every Python and OS. FLEXSIGNAL_FULL_TESTS=1 makes a skipped test fail, so
   # nothing passes by being skipped for a missing library; only the modules in
-  # FLEXSIGNAL_ALLOW_MISSING may be absent (t0 has its own job; tutorial 12
-  # needs flex-pse main's ARIMA surrogate). The ubuntu py3.13 entry measures
-  # coverage and uploads it.
+  # FLEXSIGNAL_ALLOW_MISSING may be absent (t0 has its own job). The ubuntu
+  # py3.13 entry measures coverage and uploads it.
   tests:
     name: tests (${{ matrix.os }}, py${{ matrix.python-version }})
     if: github.event_name != 'schedule'
@@ -66,7 +65,7 @@ jobs:
     env:
       MPLBACKEND: Agg
       FLEXSIGNAL_FULL_TESTS: "1"
-      FLEXSIGNAL_ALLOW_MISSING: "t0,flexparameterize.regression.arima"
+      FLEXSIGNAL_ALLOW_MISSING: "t0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -113,7 +112,7 @@ jobs:
       - run: pytest -n auto -m "unit or component"
 
   # Weekly: the full suite against flex-pse main, to catch breakage before the
-  # next flex-pse release. Its ARIMA surrogate is there, so tutorial 12 runs too.
+  # next flex-pse release.
   flexpse-main:
     name: tests (flex-pse main)
     if: github.event_name == 'schedule'
@@ -203,7 +202,7 @@ jobs:
               "flexsignal.eval", "flexsignal.api", "flexsignal.testing",
               "flexsignal.handoff",
               "flexsignal.integrations",
-              "flexsignal.integrations.flexpse", "flexsignal.integrations.acquirium",
+              "flexsignal.integrations.flexpse",
           ]
           for name in modules:
               importlib.import_module(name)

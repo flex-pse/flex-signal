@@ -156,7 +156,7 @@ def test_runs_from_python_and_json_identically_and_saves(neuralforecast, tmp_pat
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved)
-    pd.testing.assert_frame_equal(loaded.transform(sf).values, out.values)
+    pd.testing.assert_frame_equal(loaded.apply_to(sf).values, out.values)
 
 
 @pytest.mark.integration

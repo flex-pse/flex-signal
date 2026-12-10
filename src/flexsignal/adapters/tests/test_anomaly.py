@@ -78,7 +78,7 @@ def _check_round_trip(python_step, json_step, sf, tmp_path):
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved, plugins=[PLUGIN])
-    again = loaded.transform(sf)
+    again = loaded.apply_to(sf)
     pd.testing.assert_frame_equal(again.values, from_json.signal.values)
     pd.testing.assert_frame_equal(again.flags, from_json.signal.flags)
 

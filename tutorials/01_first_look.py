@@ -340,7 +340,7 @@ def _(fs, mo, pd):
             units={"power": "kW"},
             timestamp=_mark,
         )
-        hourly[_mark] = to_hourly.fit(_sf).transform(_sf).values["power"]
+        hourly[_mark] = to_hourly.fit(_sf).apply_to(_sf).values["power"]
 
     # Display only (marimo): lay the two results out side by side.
     mo.hstack(

@@ -9,7 +9,7 @@ flex-orchestrator installed, and {doc}`tutorial 11 <../tutorials/index>` walks t
 
 | Promise | What it means |
 |---|---|
-| A spec goes in, JSON comes out | {func}`~flexsignal.run`, {func}`~flexsignal.fit`, {meth}`FittedPipeline.transform <flexsignal.FittedPipeline.transform>` and {func}`~flexsignal.eval.backtest` take a spec as a `SignalSpec`, a dict, JSON text or a path, and give the same result for each. `RunResult.to_dict()` and `BacktestResult.to_dict()` are JSON |
+| A spec goes in, JSON comes out | {func}`~flexsignal.run`, {func}`~flexsignal.fit`, {meth}`FittedPipeline.apply_to <flexsignal.FittedPipeline.apply_to>` and {func}`~flexsignal.eval.backtest` take a spec as a `SignalSpec`, a dict, JSON text or a path, and give the same result for each. `RunResult.to_dict()` and `BacktestResult.to_dict()` are JSON |
 | No I/O when data is passed | A spec's `inputs` are named slots. The caller binds data to them, `data={"historian": (df, units)}`, and nothing is read or written. Pass `write_outputs=False` to skip the spec's `outputs` too |
 | The orchestrator's data shape | Data goes in and comes out as a `DataFrame` with a tz-aware UTC index, plus `units: dict[str, str]`, the shapes `orch.get_data` and `orch.store_data(name, df, units=)` use. `RunResult` has `.data`, `.units`, `.flags`, `.report`, `.spec_hash` and `.provenance` |
 | Storage-agnostic fits | {meth}`~flexsignal.FittedPipeline.to_payload` returns `{"spec", "state", "blobs", ...}`, and {meth}`~flexsignal.FittedPipeline.from_payload` rebuilds the fit from it, on any backend |

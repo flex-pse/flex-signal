@@ -103,6 +103,11 @@ MAX_EXPONENT = 100
 """Largest exponent allowed after ``**``, so an expression can't be made to hang."""
 
 _BACKTICKED = re.compile(r"`[^`]*`")
+_WORD_OP = r"(?:and|or|not|in|is|if|else)\b"
+_SPACED_NAME = re.compile(
+    rf"\b(?!{_WORD_OP})[A-Za-z_]\w*\s+(?!{_WORD_OP})[A-Za-z_]\w*\b"
+)
+"""Two names side by side, as in ``Total flow > 0``: a name with a space."""
 _BOOL_OPS = {ast.And: np.logical_and, ast.Or: np.logical_or}
 _BIN_OPS = {
     ast.Add: np.add,
@@ -171,8 +176,15 @@ def _parse(expression: str) -> tuple[ast.Expression, dict[str, str]]:
     try:
         tree = ast.parse(source, mode="eval")
     except SyntaxError as exc:
+        hint = ""
+        if _SPACED_NAME.search(_BACKTICKED.sub("", expression)):
+            hint = (
+                " A stream name with spaces or other characters that aren't "
+                "allowed in a Python name goes in backticks, e.g. "
+                "'`Total flow` > 0'."
+            )
         raise ValueError(
-            f"{expression!r} is not a valid expression: {exc.msg}."
+            f"{expression!r} is not a valid expression: {exc.msg}.{hint}"
         ) from exc
     return tree, quoted
 

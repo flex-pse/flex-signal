@@ -38,11 +38,13 @@ __all__ = [
     "Window",
     "cut",
     "draw_streams",
+    "resolve_window",
     "step_look",
 ]
 
-Window = tuple[Any, Any] | slice | None
-"""A time window: ``(start, end)`` (either may be None), or a slice of times."""
+Window = tuple[Any, Any] | slice | str | None
+"""A time window: ``(start, end)`` (either may be None), a slice of times, or a
+duration such as ``"24h"`` for the last 24 hours of the data drawn."""
 
 SaveAs = str | Path | bool | None
 """``save=``: a name, True (a name made from the figure), False, or None
@@ -87,6 +89,35 @@ class Layer:
     hollow: bool = False
     y2: pd.Series | None = None
     options: dict[str, Any] = field(default_factory=dict)
+
+
+def resolve_window(window: Window, *indexes: pd.Index) -> Window:
+    """Turn a duration such as ``"24h"`` into ``(end - 24h, end)``.
+
+    ``end`` is the latest time in ``indexes``, the data the figure draws, so
+    "the last 24 hours" means the same in every panel. Other windows are
+    returned unchanged.
+
+    Raises:
+        SignalConfigError: If a string window isn't a positive duration.
+    """
+    if not isinstance(window, str):
+        return window
+    try:
+        span = pd.Timedelta(window)
+    except ValueError:
+        span = None
+    if span is None or span <= pd.Timedelta(0):
+        raise SignalConfigError(
+            f"window {window!r} is not a positive duration; use e.g. '24h' or "
+            "'7D' for the end of the data, or (start, end).",
+            field="window",
+        )
+    ends = [index.max() for index in indexes if len(index)]
+    if not ends:
+        return None
+    end = max(ends)
+    return (end - span, end)
 
 
 def cut(series: pd.Series | None, window: Window, timezone: str | None) -> Any:
@@ -213,6 +244,7 @@ def draw_streams(
     figsize: tuple[float, float] | None = None,
     panel_height: float = 2.3,
     save: SaveAs = None,
+    show: bool = False,
     name: str = "figure",
 ) -> Any:
     """Draw the layers on one panel per stream, sharing the time axis.
@@ -233,6 +265,9 @@ def draw_streams(
         figsize: The figure's size.
         panel_height: Inches per panel.
         save: See :data:`SaveAs`.
+        show: Call ``plt.show()`` after drawing, so a script opens the figure
+            in a window and waits until it is closed. A notebook shows the
+            returned figure anyway, so there it does nothing.
         name: The file name ``save=True`` uses.
 
     Returns:
@@ -291,7 +326,7 @@ def draw_streams(
             time_axis(panel)
     title(axes[0] if ax is None else ax, title_text)
     figure_legend(fig)
-    return finish(fig, save, name)
+    return finish(fig, save, name, show=show)
 
 
 def _first_index(layers: Sequence[Layer]) -> pd.Index | None:
@@ -344,6 +379,10 @@ class StepDraw:
     layers: list[Layer]
     counts: dict[str, int]
     regrid: bool = False
+    line: bool = False
+    """The step is drawn as its dashed output line, not as markers."""
+    is_result: bool = False
+    """Its output line is the result itself, so it isn't drawn twice."""
 
 
 def step_layers(
@@ -356,14 +395,17 @@ def step_layers(
     timezone: str | None = None,
     excluded: pd.Series | None = None,
     filled: pd.Series | None = None,
+    result: pd.Series | None = None,
 ) -> StepDraw:
     """The layers that show what one step did to one stream, and what in view.
 
     Values the step removed (NaN after it) are hollow markers at their value
     before; values it changed are solid markers at their new value. A step that
     changed most of what is in view (a calibration) is drawn as its output
-    line, dashed. A step that put the stream on a new time grid (align,
-    resample) only gets a legend entry: its output is the line drawn anyway.
+    line, dashed, unless that line is the ``result`` itself (no later step
+    changed it), which is drawn anyway. A step that put the stream on a new
+    time grid (align, resample) only gets a legend entry: its output is the
+    line drawn anyway.
 
     Args:
         stream: The stream.
@@ -374,6 +416,8 @@ def step_layers(
         timezone: The zone the window is in, if not UTC.
         excluded: True where the step's removals are exclusions (``Mask``).
         filled: True where the step's new values are fills (an imputer).
+        result: The stream after the last step, to tell whether a step's
+            output line is the result.
     """
     if len(before) and not before.index.isin(after.index).all():
         return StepDraw([], {}, regrid=True)
@@ -407,22 +451,27 @@ def step_layers(
     layers = []
     if gone.any():
         layers.append(Layer(stream, b[gone], kind="marker", hollow=True, **look))
+    line = is_result = False
     if new.any():
         if not len(before) or new.sum() > LINE_SHARE * max(in_view.notna().sum(), 1):
-            layers.append(
-                Layer(
-                    stream,
-                    after,
-                    kind="line",
-                    color=look["color"],
-                    options={"lw": 1.0, "ls": "--", "zorder": 3},
+            line = True
+            final = cut(result, window, timezone) if result is not None else None
+            is_result = final is not None and not changed(in_view, final).any()
+            if not is_result:
+                layers.append(
+                    Layer(
+                        stream,
+                        after,
+                        kind="line",
+                        color=look["color"],
+                        options={"lw": 1.0, "ls": "--", "zorder": 3},
+                    )
                 )
-            )
         else:
             layers.append(
                 Layer(stream, a[new], kind="marker", options={"ms": 4}, **look)
             )
-    return StepDraw(layers, counts)
+    return StepDraw(layers, counts, line=line, is_result=is_result)
 
 
 def step_label(head: str, counts: Mapping[str, int]) -> str:

@@ -12,7 +12,6 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import numpy as np
     import pandas as pd
 
     import flexsignal as fs
@@ -20,7 +19,7 @@ def _():
     from flexsignal.core import Flag
     from flexsignal.testing import synthetic
 
-    return Flag, fs, json, mo, np, pd, synthetic, viz
+    return Flag, fs, json, mo, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -94,15 +93,10 @@ def _(fs, reference, scada):
     ]
     DATA = {"scada": scada, "reference": reference}
 
-    def run(*steps):
-        """Run steps on both inputs and return the SignalFrame."""
-        return fs.run(
-            fs.Pipeline(list(steps), name="demo", inputs=INPUTS).spec, DATA
-        ).signal
-
-    joined = run()
+    # A pipeline with no steps yet: running it only joins the two inputs.
+    _, joined = fs.Pipeline(inputs=INPUTS).run_on(DATA)
     joined.to_pandas(include_flags=True).loc["2025-01-06 09:00":"2025-01-06 09:25"]
-    return DATA, INPUTS, joined, run
+    return DATA, INPUTS, joined
 
 
 @app.cell(hide_code=True)
@@ -124,8 +118,10 @@ def _(mo):
 
 
 @app.cell
-def _(fs, mo, reference, run):
-    aligned = run(fs.select.Align(freq="5min", tolerance="2min"))
+def _(DATA, INPUTS, fs, mo, reference):
+    _, aligned = fs.Pipeline(
+        [fs.select.Align(freq="5min", tolerance="2min")], inputs=INPUTS
+    ).run_on(DATA)
     _counts = aligned.flag_counts()["reference_flow"]
     # Display only (marimo): render the result as formatted text.
     mo.md(
@@ -156,18 +152,22 @@ def _(mo):
 
 
 @app.cell
-def _(fs, np, pd, run):
-    _clean = run(
-        fs.select.Align(freq="5min", tolerance="2min"),
-        fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
-    ).values
+def _(DATA, INPUTS, fs, pd):
+    _, _clean = fs.Pipeline(
+        [
+            fs.select.Align(freq="5min", tolerance="2min"),
+            fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
+        ],
+        inputs=INPUTS,
+    ).run_on(DATA)
+    _flow = _clean.values["flow"]
     _rows = []
     for _minutes in range(-20, 25, 5):
-        _diff = _clean["flow"] - _clean["reference_flow"].shift(-_minutes // 5)
+        _shifted = _clean.values["reference_flow"].shift(-_minutes // 5)
         _rows.append(
             {
                 "delay [min]": _minutes,
-                "RMS difference": float(np.sqrt(np.nanmean(_diff**2))),
+                "RMS difference": fs.eval.metrics(_shifted, _flow)["rmse"],
             }
         )
     lag_scan = pd.DataFrame(_rows)
@@ -221,7 +221,7 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, fs, pd, run):
+def _(DATA, Flag, INPUTS, case, fs, pd):
     _align = fs.select.Align(freq="5min", tolerance="2min")
     _range = fs.clean.Range("flow", min=0, max=500)
     _mask = fs.select.Mask(keep_when="pump_on == 1", streams=["flow", "pressure"])
@@ -232,7 +232,7 @@ def _(Flag, case, fs, pd, run):
         ("range only", (_align, _range, _fill)),
         ("mask, then range", (_align, _mask, _range, _fill)),
     ):
-        _out = run(*_steps)
+        _, _out = fs.Pipeline(_steps, inputs=INPUTS).run_on(DATA)
         _rows.append(
             {
                 "steps": _label,
@@ -280,7 +280,7 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, fs, pd, run):
+def _(DATA, Flag, INPUTS, case, fs, pd):
     _align = fs.select.Align(freq="5min", tolerance="2min")
     _mask = fs.select.Mask(keep_when="pump_on == 1", streams=["flow", "pressure"])
     _flow = fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0)
@@ -293,7 +293,8 @@ def _(Flag, case, fs, pd, run):
         ("rule, then clean flow", (_align, _mask, _rule, _flow)),
         ("clean flow, then rule", (_align, _mask, _flow, _rule)),
     ):
-        _flagged = run(*_steps).has_flag(Flag.MANUAL)["pressure"]
+        _, _out = fs.Pipeline(_steps, inputs=INPUTS).run_on(DATA)
+        _flagged = _out.has_flag(Flag.MANUAL)["pressure"]
         _rows.append(
             {
                 "order": _label,
@@ -353,9 +354,9 @@ def _(DATA, INPUTS, best_delay, fs, json):
         inputs=INPUTS,
     )
     spec_text = json.dumps(fs.dump_spec(pipeline.spec), indent=2)
-    station = fs.run(spec_text, DATA)
-    station_python = fs.run(pipeline.spec, DATA)
-    same_from_json = station.signal.equals(station_python.signal)
+    station = fs.run(spec_text, DATA)  # from the JSON text
+    _, station_python = pipeline.run_on(DATA)  # from the Python object
+    same_from_json = station.signal.equals(station_python)
     return same_from_json, spec_text, station
 
 
@@ -406,16 +407,13 @@ def _(Flag, fs, mo, pd, station):
     _from_reference = (
         _best.values["reference_flow"].notna() & _best.values["best_flow"].notna()
     )
-    report = fs.run(
-        fs.Pipeline(
-            [
-                fs.select.Resample(freq="1h"),
-                fs.select.Window(start="2025-01-07", end="2025-01-09"),
-            ],
-            name="report",
-        ).spec,
-        _best.select(["flow", "pressure", "best_flow"]),
-    ).signal
+    _, report = fs.Pipeline(
+        [
+            fs.select.Resample(freq="1h"),
+            fs.select.Window(start="2025-01-07", end="2025-01-09"),
+        ],
+        name="report",
+    ).run_on(_best.select(["flow", "pressure", "best_flow"]))
     _hours_flagged = pd.Series(
         {
             name: int(report.has_flag(flag)["best_flow"].sum())

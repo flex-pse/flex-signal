@@ -10,7 +10,6 @@ def _():
     # controls. Lines marked "Display only" or "Notebook control" are not
     # flex-signal; in your own script, print the result or leave them out.
     import marimo as mo
-    import numpy as np
     import pandas as pd
 
     import flexsignal as fs
@@ -18,7 +17,7 @@ def _():
     from flexsignal.core import QUALITY_FLAGS, Flag
     from flexsignal.testing import synthetic
 
-    return Flag, QUALITY_FLAGS, fs, mo, np, pd, synthetic, viz
+    return Flag, QUALITY_FLAGS, fs, mo, pd, synthetic, viz
 
 
 @app.cell(hide_code=True)
@@ -55,11 +54,7 @@ def _(synthetic):
 
 
 @app.cell
-def _(fs, pd, raw):
-    def clean_with(*steps, data=raw):
-        """Run a few steps and return the cleaned SignalFrame."""
-        return fs.run(fs.Pipeline(list(steps)).spec, data).signal
-
+def _(pd):
     def score(result, flag, truth, stream="flow"):
         """Compare the values a step flagged with where faults were injected."""
         flagged = result.has_flag(flag)[stream]
@@ -72,7 +67,7 @@ def _(fs, pd, raw):
     def score_table(rows):
         return pd.DataFrame(rows).set_index("step")
 
-    return clean_with, score, score_table
+    return score, score_table
 
 
 @app.cell(hide_code=True)
@@ -88,8 +83,9 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, score, score_table):
-    in_range = clean_with(fs.clean.Range("flow", min=0, max=500))
+def _(Flag, case, fs, raw, score, score_table):
+    # Run the step on the data. `_` is the fitted pipeline, not needed here.
+    _, in_range = fs.Pipeline([fs.clean.Range("flow", min=0, max=500)]).run_on(raw)
     score_table(
         [
             {
@@ -138,11 +134,13 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, score, score_table):
-    stuck_removed = clean_with(
-        fs.clean.Range("flow", min=0, max=500),
-        fs.clean.Stuck("flow", min_duration="1h"),
-    )
+def _(Flag, case, fs, raw, score, score_table):
+    _, stuck_removed = fs.Pipeline(
+        [
+            fs.clean.Range("flow", min=0, max=500),
+            fs.clean.Stuck("flow", min_duration="1h"),
+        ]
+    ).run_on(raw)
     score_table(
         [
             {
@@ -174,12 +172,12 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, pd, score):
+def _(Flag, case, fs, pd, raw, score):
     _range = fs.clean.Range("flow", min=0, max=500)
     _stuck = fs.clean.Stuck("flow", min_duration="1h")
     _rate = fs.clean.RateOfChange("flow", max_rate=100, per="1h")
-    rate_first = clean_with(_range, _rate, _stuck)
-    stuck_first = clean_with(_range, _stuck, _rate)
+    _, rate_first = fs.Pipeline([_range, _rate, _stuck]).run_on(raw)
+    _, stuck_first = fs.Pipeline([_range, _stuck, _rate]).run_on(raw)
     _spikes = case.fault_mask("spike", "flow")
     order_scores = pd.DataFrame(
         [
@@ -271,18 +269,20 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, n_sigma, score, use_floor, window):
+def _(Flag, case, fs, n_sigma, raw, score, use_floor, window):
     hampel_step = fs.clean.Hampel(
         "flow",
         window=window.value,
         n_sigma=n_sigma.value,
         min_scale=1.0 if use_floor.value else 0.0,
     )
-    hampel_result = clean_with(
-        fs.clean.Range("flow", min=0, max=500),
-        fs.clean.Stuck("flow", min_duration="1h"),
-        hampel_step,
-    )
+    _, hampel_result = fs.Pipeline(
+        [
+            fs.clean.Range("flow", min=0, max=500),
+            fs.clean.Stuck("flow", min_duration="1h"),
+            hampel_step,
+        ]
+    ).run_on(raw)
     hampel_score = score(hampel_result, Flag.OUTLIER, case.fault_mask("spike", "flow"))
     return hampel_result, hampel_score
 
@@ -298,16 +298,20 @@ def _(Flag, case, hampel_result):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, pd, score):
+def _(Flag, case, fs, pd, raw, score):
     # The same comparison as a table, for a few settings.
     _rows = []
     for _sigma in (3, 4, 6):
         for _floor in (0.0, 1.0):
-            _result = clean_with(
-                fs.clean.Range("flow", min=0, max=500),
-                fs.clean.Stuck("flow", min_duration="1h"),
-                fs.clean.Hampel("flow", window="1h", n_sigma=_sigma, min_scale=_floor),
-            )
+            _, _result = fs.Pipeline(
+                [
+                    fs.clean.Range("flow", min=0, max=500),
+                    fs.clean.Stuck("flow", min_duration="1h"),
+                    fs.clean.Hampel(
+                        "flow", window="1h", n_sigma=_sigma, min_scale=_floor
+                    ),
+                ]
+            ).run_on(raw)
             _rows.append(
                 {
                     "n_sigma": _sigma,
@@ -351,22 +355,26 @@ def _(mo):
 
 
 @app.cell
-def _(Flag, case, clean_with, fs, max_gap, mo, np):
-    filled = clean_with(
-        fs.clean.Range("flow", min=0, max=500),
-        fs.clean.Stuck("flow", min_duration="1h"),
-        fs.clean.RateOfChange("flow", max_rate=100, per="1h"),
-        fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
-        fs.impute.Interpolate("flow", max_gap=max_gap.value),
-    )
+def _(Flag, case, fs, max_gap, mo, raw):
+    _, filled = fs.Pipeline(
+        [
+            fs.clean.Range("flow", min=0, max=500),
+            fs.clean.Stuck("flow", min_duration="1h"),
+            fs.clean.RateOfChange("flow", max_rate=100, per="1h"),
+            fs.clean.Hampel("flow", window="1h", n_sigma=6, min_scale=1.0),
+            fs.impute.Interpolate("flow", max_gap=max_gap.value),
+        ]
+    ).run_on(raw)
     _was_filled = filled.has_flag(Flag.IMPUTED_SHORT)["flow"]
     _still_missing = filled.values["flow"].isna()
-    _error = filled.values["flow"][_was_filled] - case.clean["flow"][_was_filled]
+    _error = fs.eval.metrics(
+        case.clean["flow"][_was_filled], filled.values["flow"][_was_filled]
+    )
     # Display only (marimo): render the result as formatted text.
     mo.md(f"""
     With `max_gap="{max_gap.value}"`: **{int(_was_filled.sum())}** values filled,
     **{int(_still_missing.sum())}** left as NaN. The filled values differ from the
-    fault-free measurement by {np.sqrt(np.mean(_error**2)):.2f} m³/h (RMS); the
+    fault-free measurement by {_error["rmse"]:.2f} m³/h (RMS); the
     meter's own noise is 1.0.
     """)
     return (filled,)

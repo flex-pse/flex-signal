@@ -81,7 +81,7 @@ def test_python_and_json_agree_save_and_repeat(tmp_path):
 
     saved = from_json.fitted.save(tmp_path / "fitted")
     loaded = fs.FittedPipeline.load(saved, plugins=[PLUGIN])
-    pd.testing.assert_frame_equal(loaded.transform(sf).values, out.values)
+    pd.testing.assert_frame_equal(loaded.apply_to(sf).values, out.values)
 
 
 @pytest.mark.unit

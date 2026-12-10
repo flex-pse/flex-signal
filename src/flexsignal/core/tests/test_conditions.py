@@ -226,3 +226,20 @@ def test_formulas():
         check_formula("held(flow > 0, '5min')")
     with pytest.raises(SignalConfigError, match="unknown stream 'zzz'"):
         evaluate_formula(values, "a * zzz", {"a": 1.0})
+
+
+@pytest.mark.unit
+def test_a_name_with_spaces_needs_backticks_and_the_error_says_so():
+    frame = pd.DataFrame(
+        {"Total cogen gas": [0.0, 5.0], "Total flare flow": [0.0, 0.0]},
+        index=pd.date_range("2025-01-01", periods=2, freq="h", tz="UTC"),
+    )
+    sf = fs.SignalFrame.from_frame(frame)
+    with pytest.raises(ValueError, match="goes in backticks"):
+        check_condition("Total cogen gas > 0 and Total flare flow == 0")
+    quoted = "`Total cogen gas` > 0 and `Total flare flow` == 0"
+    assert evaluate_condition(sf, quoted).tolist() == [False, True]
+    # Other syntax errors don't get the hint.
+    with pytest.raises(ValueError) as error:
+        check_condition("flow > > 0")
+    assert "backticks" not in str(error.value)

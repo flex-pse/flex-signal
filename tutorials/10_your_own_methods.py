@@ -127,7 +127,7 @@ def _(mo):
 def _(fs, pd, raw, spikes):
     def caught(step):
         """Run one cleaner; count the spikes it caught and its false alarms."""
-        out = fs.run(fs.Pipeline([step]).spec, raw).signal
+        _, out = fs.Pipeline([step]).run_on(raw)
         rejected = out.has_flag(fs.Flag.OUTLIER)["flow"]
         return {
             "spikes caught": int((rejected & spikes).sum()),
@@ -148,7 +148,7 @@ def _(fs, pd, raw, spikes):
 
 @app.cell
 def _(case, fs, raw):
-    _out = fs.run(fs.Pipeline([fs.clean.PlantDespike("flow")]).spec, raw)
+    _, _out = fs.Pipeline([fs.clean.PlantDespike("flow")]).run_on(raw)
     # The case knows the faults it injected, so it scores the flags itself:
     # each injected spike caught or missed, and each other flag a false alarm.
     # (The stuck stretch isn't PlantDespike's job, so only spikes are scored.)
@@ -251,7 +251,7 @@ def _(mo):
 
 @app.cell
 def _(benchmark_imputers, fs, raw, summarize):
-    cleaned = fs.run(fs.Pipeline([fs.clean.PlantDespike("flow")]).spec, raw).signal
+    _, cleaned = fs.Pipeline([fs.clean.PlantDespike("flow")]).run_on(raw)
     DAILY = [{"period": "1D", "harmonics": 3}]
     benchmark = benchmark_imputers(
         cleaned,
@@ -345,11 +345,9 @@ def _(DAILY, fs, json, raw):
         ],
         name="my_methods",
     )
-    from_json = fs.run(json.dumps(SPEC), raw)
-    from_python = fs.run(python_pipe.spec, raw)
-    same = from_json.data.equals(from_python.data) and from_json.flags.equals(
-        from_python.flags
-    )
+    from_json = fs.run(json.dumps(SPEC), raw)  # from the JSON spec
+    _, from_python = python_pipe.run_on(raw)  # from the Python object
+    same = from_json.signal.equals(from_python)
     provenance = from_json.provenance[2]["function"]
     _ = DAILY
     {"same output": same, "history names": provenance}
@@ -376,7 +374,7 @@ def _(Path, from_json, fs, raw, tempfile):
     folder = Path(tempfile.mkdtemp()) / "my_methods"
     from_json.fitted.save(folder)
     reloaded = fs.FittedPipeline.load(folder)
-    reloaded_matches = reloaded.transform(raw).values.equals(from_json.data)
+    reloaded_matches = reloaded.apply_to(raw).values.equals(from_json.data)
     sorted(p.name for p in (folder / "fitted").iterdir())
     return (reloaded_matches,)
 
